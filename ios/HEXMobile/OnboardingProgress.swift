@@ -57,6 +57,14 @@ enum OnboardingPractice {
     }
 }
 
+/// Presentation rules for the permission step. iOS does not expose Full Access to the
+/// containing app directly; only a running Hex keyboard can confirm it through the App Group.
+enum OnboardingPermissionsPresentation {
+    static func keyboardRowDone(fullAccess: KeyboardFullAccess) -> Bool {
+        fullAccess == .on
+    }
+}
+
 /// First-run progress in the app's own UserDefaults: "onboarding.completed" once it's done
 /// or skipped, and "onboarding.page" so a quit part-way resumes on the same page.
 @MainActor
