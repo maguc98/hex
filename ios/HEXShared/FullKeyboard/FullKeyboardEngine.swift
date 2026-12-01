@@ -360,11 +360,6 @@ final class FullKeyboardEngine {
             ])
         }
         if let token = replacing {
-            adaptiveLearning?.picked(
-                token: token, replacement: suggestion.replacement,
-                overCorrection: suggestion.kind == .keepLiteral && suggestions.contains(where: \.willAutoReplace),
-                before: textBefore
-            )
             for _ in 0..<token.count {
                 target.deleteBackward()
             }
@@ -414,7 +409,6 @@ final class FullKeyboardEngine {
             beginTwoThumbSelectionIfEnabled(with: id, at: point)
             return
         }
-        let downPoint = point
         let point = pointOnKeys(point)
         guard let key = key(at: point) else { return }
         lastKeyTouchAt = clock()
@@ -436,7 +430,7 @@ final class FullKeyboardEngine {
                 activeAccentMenu = nil
                 activeAccentTouchID = nil
             } else {
-                commitCharacter(touch.key, at: touch.startPoint, down: touch.downPoint)
+                commitCharacter(touch.key, at: touch.startPoint)
             }
             touch.committed = true
             touches[other] = touch
@@ -450,7 +444,6 @@ final class FullKeyboardEngine {
             returnLayer: nil
         )
         touch.claimed = !key.hitFrame.contains(point)
-        touch.downPoint = downPoint
         if key.character != nil {
         }
         switch key.kind {
@@ -652,7 +645,7 @@ final class FullKeyboardEngine {
         switch touch.key.kind {
         case .character:
             if !touch.committed {
-                commitCharacter(touch.key, at: touch.startPoint, down: touch.downPoint)
+                commitCharacter(touch.key, at: touch.startPoint)
             }
         case .shift:
             // Hold shift, slide to a letter, let go: a capital, as on Apple's keyboard.
@@ -844,7 +837,7 @@ final class FullKeyboardEngine {
     // MARK: - Typing
 
     /// `down`: where a tap's finger went down, for Adaptive touch (nil for a slide from shift).
-    private func commitCharacter(_ key: KeyboardKey, at point: CGPoint, down: CGPoint? = nil) {
+    private func commitCharacter(_ key: KeyboardKey, at point: CGPoint) {
         guard let character = key.character else { return }
         if typeHangul(character) {
             shift.didTypeOneShot()
@@ -1306,7 +1299,6 @@ final class FullKeyboardEngine {
         guard let swiped = swipedWord, let first = text.first, !Self.swipeJoiners.contains(first),
               let before = typingContext, before.hasSuffix(swiped.word) else { return }
         swipedWord = nil
-        learning?.didFinish(word: AutocorrectEngine.currentToken(in: before), language: autocorrect.language.rawValue)
         typingLog?.edit("insert", [
             TypingLogField("inserted", .string(" ")),
             TypingLogField("src", .string("swipe_space")),
