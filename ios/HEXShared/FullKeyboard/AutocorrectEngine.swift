@@ -541,9 +541,9 @@ final class AutocorrectEngine {
     }
 
     /// The strip's candidates for `token` in this language after `autoFix` (already in the
-    /// strip), at most `limit`: a learned fix or contraction space won't apply, Spatial
-    /// autocorrect's other readings of your taps, spelling guesses for a word the dictionary
-    /// doesn't know (only with `guesses`), then completions.
+    /// strip), at most `limit`: deterministic contraction fixes, Spatial autocorrect's other
+    /// readings of your taps, spelling guesses for a word the dictionary doesn't know
+    /// (only with `guesses`), then completions.
     ///
     /// `corrects` false (Autocorrect off): completions only, as Apple's keyboard with
     /// Auto-Correction off offers "Imagine" for "im" but not "I'm", and nothing for "teh" or
@@ -767,22 +767,21 @@ final class AutocorrectEngine {
 
     /// Bilingual autocorrect: `word`, which the partner's dictionary knew, was left as typed
     /// at a sentence's start (no words before to tell the languages apart), and `next` now
-    /// leans this language (`languageLean`): its sure fix (`unambiguousFixes`), as "Im
-    /// going" becomes "I'm going" and "Dont do" "Don't do", while German "Im Haus" stays.
+    /// leans this language (`languageLean`): a deterministic contraction fix such as
+    /// "Im going" -> "I'm going", while German "Im Haus" stays.
     private func bilingualRevision(of word: String, before: String, next: String) -> String? {
         guard let partner = workingPartner, language.usesEnglishFixes, !word.contains("'"),
               let fixed = Self.unambiguousFixes[word.lowercased()], word.count >= 2 else { return nil }
         let lower = word.lowercased()
-        guard !suppressedInSession.contains(lower), ,
+        guard !suppressedInSession.contains(lower),
               partner.knowsAsTyped(word), next.count >= 2, languageLean(partner, before: next, commonFrom: 2) < 0 else { return nil }
         let rest = before.hasSuffix(word) ? String(before.dropLast(word.count)) : before
         guard languageLean(partner, before: rest) == 0, mayOffer(fixed, after: Self.previousWord(before, token: word)) else { return nil }
         return withoutAddedCapitals(Self.matchCase(of: word, onto: fixed), typed: word)
     }
 
-    /// Whether `token` is a word in this language as typed: the dictionary's, one of your
-    /// own (`UILexicon`, kept twice) or chat shorthand. A name it knows only capitalised
-    /// doesn't count ("paris").
+    /// Whether `token` is a word in this language as typed: the dictionary's, an explicit
+    /// `UILexicon` entry, or chat shorthand. A name it knows only capitalised doesn't count ("paris").
     func knowsAsTyped(_ token: String) -> Bool {
         let lower = token.lowercased()
         return Self.shorthandAllowlist.contains(lower)
@@ -958,8 +957,8 @@ final class AutocorrectEngine {
         return withoutAddedCapitals(cased(accented, typed: token), typed: token)
     }
 
-    /// `candidate` cased as `token` was typed (`matchCase`), less a capital it only has
-    /// from where it was learned (`withoutStrayCapital`).
+    /// `candidate` cased as `token` was typed (`matchCase`), less a capital that isn't
+    /// supported by the token (`withoutStrayCapital`).
     private func cased(_ candidate: String, typed token: String) -> String {
         withoutStrayCapital(Self.matchCase(of: token, onto: candidate), typed: token)
     }
@@ -1131,12 +1130,13 @@ final class AutocorrectEngine {
 
     /// The word of `word`'s group (`contextGroups`) that the words around it make clearly
     /// likelier, cased as `word` is, or nil to keep it. English only, with the layout's
-    /// model, and never a word you kept or Hex learned not to change.
+    /// model, and never a word explicitly suppressed in this keyboard session or in the user's
+    /// configured vocabulary.
     func contextChoice(for word: String, previous: String?, next: String?, startsSentence: Bool = false) -> String? {
         guard isEnabled, language.usesEnglishFixes, let model = contextModel, model.language == language.rawValue,
               let group = Self.contextGroupOf[word.lowercased()] else { return nil }
         let lower = word.lowercased()
-        guard !suppressedInSession.contains(lower), ,
+        guard !suppressedInSession.contains(lower),
               !lexiconTerms.contains(where: { $0.lowercased() == lower }) else { return nil }
         let own = contextCost(word, previous: previous, next: next, startsSentence: startsSentence, model: model)
         var best: (word: String, cost: Double)?
@@ -1181,7 +1181,6 @@ final class AutocorrectEngine {
     /// the word being finished (`decoderTaps`), when Spatial autocorrect reads the space as a
     /// letter ("deli ate" -> "delicate"); nil to keep both.
     func merge(first: String, firstTaps: [CGPoint], space: CGPoint, second: String, before: String) -> String? {
-        // Adaptive touch's personal centres never join words: the centres read without it decide.
         guard isEnabled, hasDictionary, let decoder, let keys = decoderBaselineKeys ?? decoderKeys, let taps = decoderTaps,
               decoder.model.language == language.rawValue, !first.contains("'"), !second.contains("'") else { return nil }
         for word in [first, second] {
