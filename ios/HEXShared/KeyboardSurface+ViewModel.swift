@@ -2,15 +2,6 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// Availability of the second input channel while noise reduction is selected.
-enum KeyboardNoiseReferenceState: Equatable {
-    case idle
-    case waiting
-    case available
-    case unavailable
-    case nativeCapture
-}
-
 /// The dictation bar's state: its phase, the style and language trays, the message and
 /// transcript, and the clock the surface reads. Kept beside the surface view.
 @MainActor
@@ -109,52 +100,6 @@ final class KeyboardViewModel: ObservableObject {
             try? await Task.sleep(for: Self.stoppedNoteDuration)
             guard !Task.isCancelled else { return }
             self?.offeredDictationStoppedAfter = nil
-        }
-    }
-
-    func offerSpeechLearning(
-        resultID: String?,
-        text: String? = nil,
-        heard: String? = nil,
-        language: String? = nil,
-        translatedText: String? = nil,
-        translatedLanguage: String? = nil,
-        duration: TimeInterval = 0
-    ) {
-        if speechLearningResultID == resultID {
-            if let text { speechLearningText = text }
-            if let heard { speechLearningHeard = heard }
-            if let language { speechLearningLanguage = language }
-            if let translatedText { speechLearningTranslation = translatedText }
-            if let translatedLanguage { speechLearningTranslationLanguage = translatedLanguage }
-            if duration > 0 { speechLearningDuration = duration }
-            return
-        }
-        withAnimation(HexMotion.stageAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
-            speechLearningResultID = resultID
-            didLearnSpeechSample = false
-            speechLearningSaveFailed = false
-            speechLearningText = resultID == nil ? nil : text
-            speechLearningHeard = resultID == nil ? nil : heard
-            speechLearningLanguage = resultID == nil ? nil : language
-            speechLearningTranslation = resultID == nil ? nil : translatedText
-            speechLearningTranslationLanguage = resultID == nil ? nil : translatedLanguage
-            speechLearningDuration = resultID == nil ? 0 : max(0, duration)
-        }
-    }
-
-    func markSpeechSampleLearned() {
-        guard speechLearningResultID != nil else { return }
-        withAnimation(.easeOut(duration: 0.18)) {
-            didLearnSpeechSample = true
-            speechLearningSaveFailed = false
-        }
-    }
-
-    func markSpeechSampleSaveFailed() {
-        guard speechLearningResultID != nil else { return }
-        withAnimation(.easeOut(duration: 0.18)) {
-            speechLearningSaveFailed = true
         }
     }
 
