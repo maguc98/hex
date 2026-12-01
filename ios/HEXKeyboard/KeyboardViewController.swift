@@ -8,8 +8,6 @@ final class KeyboardViewController: UIInputViewController {
     private let viewModel = KeyboardViewModel()
     private let localDictation = KeyboardLocalDictation()
     private var pollTimer: Timer?
-    private var lastSpeechLearningCleanupAt: TimeInterval = 0
-    private var lastSpeechLearningCheckAt: TimeInterval = 0
     private var coldStartJobID = UUID().uuidString
     private var lastURLRefreshBucket: Int = 0
     private var lastFullAccessReport: KeyboardFullAccessReport?
@@ -55,8 +53,6 @@ final class KeyboardViewController: UIInputViewController {
     /// A number pad's hand-off waits for the Duo's posture (`handOffNumericPadIfNeeded`).
     private var handOffWaitsForPosture = false
     private var didWarmLexicon = false
-    /// Learn how I type: what becomes of each dictation Hex inserts.
-    private let dictationEdits = DictationEditTracker()
     private lazy var documentTarget = DocumentProxyTextTarget { [weak self] in self?.textDocumentProxy }
     /// Type as I speak: the live words in the field while recording.
     private lazy var liveTyping = KeyboardLiveTyping(target: documentTarget)
@@ -255,9 +251,6 @@ final class KeyboardViewController: UIInputViewController {
         autoStartPending = false
         handOffWaitsForPosture = false
         isRetired = false
-        if dictationEdits.isTracking { dictationEdits.finish(editContext) }
-        TypingJournal.sharedIfEnabled()?.save()
-        AdaptiveTouch.current?.save()
         isShown = false
         Self.onScreen.disappeared(keyboardID)
         launchWork.forEach { $0.cancel() }
@@ -490,7 +483,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("emoji", .bool(FullKeyboardSettings().emoji)),
                 TypingLogField("key_popups", .bool(FullKeyboardSettings().keyPopups)),
                 TypingLogField("haptics", .bool(FullKeyboardSettings().haptics)),
-                TypingLogField("learnHowIType", .bool(TypingJournalSettings().isEnabled)),
                 TypingLogField("cleanupTagger", .bool(CleanupTaggerSettings().isEnabled)),
                 TypingLogField("hexKeyPlacement", .string(HexKeyPlacement.current.rawValue)),
                 TypingLogField("keyboardLayout", .string(fullKeyboard?.engine.language.rawValue ?? "")),
@@ -498,17 +490,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("style", .string(bridge.style.rawValue)),
             ]
         )
-    }
-
-    // MARK: - Learn how I type
-
-    /// Dictations are followed only while Learn how I type is on, in plain text fields
-    /// that allow autocorrect.
-    private var learnsFromDictation: Bool {
-        guard TypingJournalSettings().isEnabled,
-              case .keys(let kind, _) = KeyboardFieldRouting.route(for: textDocumentProxy.keyboardType)
-        else { return false }
-        return TypingJournal.allows(field: kind, target: documentTarget)
     }
 
     private var editContext: DictationEditTracker.Context {
@@ -520,18 +501,15 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func observeDictationEdits(fromKeys: Bool) {
-        guard dictationEdits.isTracking || logDictationEdits.isTracking else { return }
+        guard logDictationEdits.isTracking else { return }
         let context = editContext
         if logDictationEdits.isTracking { logDictationEdits.observe(context, fromKeys: fromKeys) }
-        if dictationEdits.isTracking { dictationEdits.observe(context, fromKeys: fromKeys) }
     }
 
     /// A return key labelled Send ends the dictation's edit window: what is there is sent.
     private func returnKeyWillInsert() {
         guard textDocumentProxy.returnKeyType == .send else { return }
         if logDictationEdits.isTracking { logDictationEdits.finish(editContext) }
-        guard dictationEdits.isTracking else { return }
-        dictationEdits.finish(editContext)
     }
 
     private func handOffNumericPadIfNeeded() {
@@ -622,9 +600,6 @@ final class KeyboardViewController: UIInputViewController {
     private func retireSupersededKeyboard() {
         autoStartPending = false
         handOffWaitsForPosture = false
-        if dictationEdits.isTracking { dictationEdits.finish(nil) }
-        TypingJournal.sharedIfEnabled()?.save()
-        AdaptiveTouch.current?.save()
         fullKeyboard?.engine.commitHangulComposition()
         isShown = false
         isRetired = true
@@ -662,19 +637,8 @@ final class KeyboardViewController: UIInputViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(updateBackdrop), name: Self.onScreenDidChange, object: nil)
 
         viewModel.inputViewController = self
-        localDictation.onNoiseReferenceUpdate = { [weak viewModel = self.viewModel] levelDB, state in
-            viewModel?.updateNoiseReference(levelDB: levelDB, state: state)
-        }
-        dictationEdits.onResult = { result in
-            let language = LanguageLearning.dictationCode(LanguageSettings().effectiveDictationLanguage)
-            TypingJournal.sharedIfEnabled()?.recordDictation(result, language: language)
-        }
         logDictationEdits.onResult = { [weak self] result in
             self?.typingLog?.dictationOutcome(result)
-        }
-        localDictation.corrections = {
-            let language = LanguageLearning.dictationCode(LanguageSettings().effectiveDictationLanguage)
-            return TypingJournal.sharedIfEnabled()?.dictationCorrections(language: language) ?? []
         }
         localDictation.currentDocument = { [weak self] in self?.currentDocument }
         localDictation.liveText = viewModel.liveText
@@ -689,50 +653,6 @@ final class KeyboardViewController: UIInputViewController {
             self?.fullKeyboard?.engine.textDidChange()
         }
         viewModel.onPasteDictation = { [weak self] in self?.pasteOfferedDictation() }
-        viewModel.onLearnSpeechSample = { [weak self] in
-            guard let self else { return }
-            guard let resultID = self.viewModel.speechLearningResultID else {
-                self.viewModel.markSpeechSampleSaveFailed()
-                KeyboardProbeLog.shared.write("speech learning tap ignored: missing result ID")
-                UIAccessibility.post(notification: .announcement, argument: "没有可保存的听写记录，请重新听写")
-                return
-            }
-            let store = SpeechLearningStore()
-            let storageDiagnostic = store.sharedStorageDiagnostic()
-            KeyboardProbeLog.shared.write("speech learning button tapped: id=\(resultID), storage=\(storageDiagnostic), text=\(self.viewModel.speechLearningText != nil)")
-            guard storageDiagnostic == "共享空间可读写" else {
-                self.viewModel.markSpeechSampleSaveFailed()
-                UIAccessibility.post(notification: .announcement, argument: storageDiagnostic)
-                return
-            }
-            let hasPending = store.hasPending(resultID: resultID)
-            var saved = store.isSavedSample(id: resultID)
-            if !saved && hasPending {
-                saved = store.confirmPending(resultID: resultID) && store.isSavedSample(id: resultID)
-            }
-            // Use the direct text-only commit as the reliable fallback, not another pending
-            // staging round. It independently writes and verifies the shared manifest.
-            if !saved, let text = self.viewModel.speechLearningText {
-                saved = store.saveTextSample(
-                    id: resultID,
-                    text: text,
-                    heard: self.viewModel.speechLearningHeard,
-                    translatedText: self.viewModel.speechLearningTranslation,
-                    translatedLanguage: self.viewModel.speechLearningTranslationLanguage,
-                    language: self.viewModel.speechLearningLanguage ?? "und",
-                    duration: self.viewModel.speechLearningDuration
-                )
-            }
-            KeyboardProbeLog.shared.write("speech learning commit: id=\(resultID), pending=\(hasPending), savedCall=\(saved), verified=\(store.isSavedSample(id: resultID))")
-            if saved && store.isSavedSample(id: resultID) {
-                self.viewModel.markSpeechSampleLearned()
-                UIAccessibility.post(notification: .announcement, argument: "已加入学习")
-            } else {
-                self.viewModel.markSpeechSampleSaveFailed()
-                UIAccessibility.post(notification: .announcement, argument: "保存失败：共享存储不可写或记录校验失败")
-                KeyboardProbeLog.shared.write("speech learning save failed: id=\(resultID), pending=\(hasPending), text=\(self.viewModel.speechLearningText != nil)")
-            }
-        }
         viewModel.onDictateTap = { [weak self] in self?.startWarmDictation() }
         viewModel.onDictationUnavailable = { [weak self] in
             guard let self else { return }
@@ -1034,14 +954,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        if now - lastSpeechLearningCleanupAt >= 5 {
-            SpeechLearningStore().cleanupExpiredPending()
-            lastSpeechLearningCleanupAt = now
-        }
 
-        if dictationEdits.isTracking {
-            dictationEdits.tick { editContext }
-        }
         if logDictationEdits.isTracking {
             logDictationEdits.tick { editContext }
         }
@@ -1073,30 +986,6 @@ final class KeyboardViewController: UIInputViewController {
         }
         refreshOfferedDictation(app: appSnapshot, now: now)
 
-        // Reconcile the last inserted result with the shared manifest. A candidate is
-        // visible only when either its pending record exists or recoverable text is retained.
-        if let insertedID = bridge.lastInsertedResultID {
-            let store = SpeechLearningStore()
-            if store.isSavedSample(id: insertedID) {
-                if viewModel.speechLearningResultID != insertedID {
-                    viewModel.offerSpeechLearning(resultID: insertedID)
-                }
-                viewModel.markSpeechSampleLearned()
-            } else {
-                let hasPending = store.hasPending(resultID: insertedID)
-                let hasRecoverableText = viewModel.speechLearningResultID == insertedID
-                    && viewModel.speechLearningText != nil
-                if hasPending || hasRecoverableText {
-                    let learningCheckIsDue = now - lastSpeechLearningCheckAt >= 0.5
-                    if viewModel.speechLearningResultID != insertedID || learningCheckIsDue {
-                        viewModel.offerSpeechLearning(resultID: insertedID)
-                        lastSpeechLearningCheckAt = now
-                    }
-                } else if viewModel.speechLearningResultID == insertedID {
-                    viewModel.offerSpeechLearning(resultID: nil)
-                }
-            }
-        }
 
         syncLanguageState()
 
@@ -1109,23 +998,7 @@ final class KeyboardViewController: UIInputViewController {
             clearPending: insertedResult,
             animated: animated
         )
-        if bridge.noiseReductionEnabled {
-            switch snap.state {
-            case .starting, .recording:
-                let state: KeyboardNoiseReferenceState = bridge.nativeStereoChannelAvailable
-                    ? .available : .unavailable
-                viewModel.updateNoiseReference(
-                    levelDB: bridge.nativeStereoReferenceLevelDB,
-                    state: state
-                )
-            case .transcribing:
-                viewModel.updateNoiseReference(levelDB: nil, state: .nativeCapture)
-            case .offline, .ready, .failed:
-                if !localDictation.isActive {
-                    viewModel.updateNoiseReference(levelDB: nil, state: .idle)
-                }
-            }
-        }
+
 
         // Re-check the selected surface after applying the latest dictation phase. On
         // appearance, mountSurface() can run before this bridge sync and see a stale
@@ -1243,11 +1116,6 @@ final class KeyboardViewController: UIInputViewController {
             afterContext: context.after,
             isWord: dictationWordCheck()
         )
-        if learnsFromDictation {
-            dictationEdits.willInsert(heard: heard, inserted: insertion, context: context)
-        } else {
-            dictationEdits.finish(context)
-        }
         if let log = typingLog, log.isRecording {
             // A translation can't be compared with what was heard.
             let logHeard = stages?.translated == nil ? (heard ?? stages?.raw) : nil
@@ -1267,57 +1135,6 @@ final class KeyboardViewController: UIInputViewController {
         )
         observeDictationEdits(fromKeys: true)
         bridge.lastInsertedResultID = resultID
-        // Attach the Learning action to this exact inserted result. If the audio stage was
-        // unavailable, recover a text-only candidate from the result pipeline where possible.
-        let learningStore = SpeechLearningStore()
-        let alreadySaved = learningStore.isSavedSample(id: resultID)
-        var hasPendingSample = learningStore.hasPending(resultID: resultID)
-        let isTranslated = stages?.translated?.isEmpty == false
-        let learningText: String?
-        if isTranslated {
-            learningText = stages?.cleaned ?? stages?.raw ?? heard ?? transcript
-        } else if stages == nil && viewModel.isTranslating {
-            // When stage metadata is missing, preserve the spoken transcript if available.
-            // The translated result can still be attached as a pair, instead of disabling
-            // Learning entirely for this result.
-            learningText = heard ?? transcript
-        } else {
-            learningText = stages?.cleaned ?? transcript
-        }
-        let learningLanguage = stages?.locale ?? viewModel.effectiveLanguage ?? stages?.language ?? "und"
-        let learningTranslation = isTranslated || (stages == nil && viewModel.isTranslating)
-            ? transcript : nil
-        let learningTranslationLanguage = learningTranslation == nil ? nil : viewModel.translationLanguage
-        let learningDuration = TimeInterval(stages?.recordedMS ?? 0) / 1_000
-
-        if !alreadySaved, !hasPendingSample, let learningText,
-           !learningText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            hasPendingSample = learningStore.stagePendingText(
-                resultID: resultID,
-                text: learningText,
-                heard: stages?.raw ?? heard,
-                translatedText: learningTranslation,
-                translatedLanguage: learningTranslationLanguage,
-                language: learningLanguage,
-                duration: learningDuration
-            )
-        }
-
-        let canOfferLearning = !alreadySaved && (hasPendingSample || learningText != nil)
-        viewModel.offerSpeechLearning(
-            resultID: canOfferLearning ? resultID : nil,
-            text: learningText,
-            heard: stages?.raw ?? heard,
-            language: learningLanguage,
-            translatedText: learningTranslation,
-            translatedLanguage: learningTranslationLanguage,
-            duration: learningDuration
-        )
-        // Do not present the retry state before the user has attempted to save.
-        // A missing audio staging file is not itself a failed Learning action.
-        KeyboardProbeLog.shared.write(
-            "speech learning candidate attached: source=\(source), pending=\(hasPendingSample), text=\(learningText != nil), saved=\(alreadySaved)"
-        )
         showTranslationNote(translationFailure)
     }
 
@@ -1431,9 +1248,7 @@ final class KeyboardViewController: UIInputViewController {
         // WebKit getUserMedia is mono on iOS. When reference-channel reduction is selected,
         // route through Hex's native AVAudioSession/AVAudioRecorder instead of preparing a
         // keyboard WebView that cannot provide the required second channel.
-        let nativeStereoRoute = bridge.noiseReductionEnabled
-        let available = localDictation.isActive || nativeStereoRoute
-            || (!needsHex && localDictation.hasMemoryToStart)
+        let available = localDictation.isActive || (!needsHex && localDictation.hasMemoryToStart)
         guard available != localDictationAvailable else { return }
         // Noted at most every 5 s, as the footprint can hover at the line.
         let now = Date().timeIntervalSince1970
@@ -1441,7 +1256,7 @@ final class KeyboardViewController: UIInputViewController {
             lastAvailabilityNote = now
             let change: String
             if available {
-                change = nativeStereoRoute ? "noise reduction uses Hex native audio capture" : "dictating in the keyboard"
+                change = "dictating in the keyboard"
             } else if viewModel.quickWakeEnabled {
                 change = multilingualOpensHex ? "quick wake blocked: multilingual model needs Hex"
                     : needsHex ? "quick wake blocked: speech model missing in keyboard"
@@ -1456,17 +1271,6 @@ final class KeyboardViewController: UIInputViewController {
         localDictationAvailable = available
         viewModel.onLocalDictateTap = available ? { [weak self] in
             guard let self else { return }
-            if self.bridge.noiseReductionEnabled {
-                self.localDictation.cancel()
-                self.viewModel.updateNoiseReference(levelDB: nil, state: .nativeCapture)
-                let request = KeyboardLaunchRequest.startRecording(
-                    jobID: UUID().uuidString,
-                    requestedAt: Date().timeIntervalSince1970,
-                    style: self.viewModel.style
-                )
-                self.viewModel.onOpenURL?(request.url)
-                return
-            }
             self.localDictation.start(
                 in: self.view,
                 microphone: self.bridge.microphone,
@@ -1481,8 +1285,7 @@ final class KeyboardViewController: UIInputViewController {
     private func prepareLocalDictationIfNeeded() {
         guard hasFullAccess,
               viewModel.onLocalDictateTap != nil,
-              !viewModel.dictatesThroughHex,
-              !bridge.noiseReductionEnabled else { return }
+              !viewModel.dictatesThroughHex else { return }
         localDictation.prepare(in: view)
     }
 
@@ -1642,7 +1445,6 @@ final class KeyboardViewController: UIInputViewController {
         hexKeyPressedAt = time
         guard viewModel.hasFullAccess,
               !viewModel.dictatesThroughHex,
-              !bridge.noiseReductionEnabled,
               viewModel.onLocalDictateTap != nil,
               viewModel.stagePhase == .idle || viewModel.stagePhase == .failed else { return }
         localDictation.arm(in: view, microphone: bridge.microphone, pressedAt: time)
@@ -1658,12 +1460,6 @@ final class KeyboardViewController: UIInputViewController {
     private func startWarmDictation() {
         let now = Date().timeIntervalSince1970
         guard viewModel.hasFullAccess, viewModel.currentSnapshot.isAvailable(at: now) else { return }
-        // The app owns this native recording; clear any stale keyboard-local failure or armed job
-        // so its snapshot cannot shadow the host app snapshot in syncFromBridge().
-        localDictation.cancel()
-        if bridge.noiseReductionEnabled {
-            viewModel.updateNoiseReference(levelDB: nil, state: .nativeCapture)
-        }
         let jobID = UUID().uuidString
         warmStartTimeline = WarmStartTimeline(jobID: jobID, pressedAt: takeHexKeyPress() ?? now, sentAt: now)
         viewModel.setPendingCommand(
