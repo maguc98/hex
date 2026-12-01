@@ -474,8 +474,8 @@ transcripts are not collected for personal learning.
     that matches the repair's first word or is of its kind (a number,
     weekday, month, or today and tomorrow): "a las 3, digo, a las 4" becomes
     "a las 4". With no such word the sentence stays as said, and other
-    languages stay as heard. It runs after transcription and learned fixes
-    and custom vocabulary, before Apple Intelligence
+    languages stay as heard. It runs after transcription and custom vocabulary,
+    before Apple Intelligence
     cleanup, translation, and formatting, in in-keyboard dictation and in the
     app. The tagger is a BERT L-4/H-512 token classifier fine-tuned from
     Google's Apache-2.0 `bert_uncased_L-4_H-512_A-8` on generated examples,
@@ -519,9 +519,9 @@ transcripts are not collected for personal learning.
     or the double-space period, which still types ". "), and autocorrect and swipe typing add no
     capital you didn't type: "i" stays "i", "im" becomes "i'm", "mary" stays "mary" and
     "mondya" becomes "monday", as Apple's keyboard does with Auto-Capitalization off (seen on
-    the iOS 27.2 simulator). Words you typed with a capital, and your own spellings (text
-    replacements, Contacts names, words you kept, fixes Hex learned, your vocabulary), keep
-    theirs; shift and caps lock work as before. The strip offers no capital you didn't type
+    the iOS 27.2 simulator). Words you typed with a capital and explicit user spellings
+    (text replacements, Contacts names and custom vocabulary) keep theirs; shift and caps
+    lock work as before. The strip offers no capital you didn't type
     either (TestFlight build 56: "even with auto-capitalization off, many suggested words are
     capitalized"): a spelling guess or completion iOS knows capitalised ("Mandy", "Monday")
     and the contraction "I'd" for "id" come lowercase there; sentence and clause starters
@@ -653,7 +653,7 @@ transcripts are not collected for personal learning.
     tester: guesses didn't account for the letters under the swipe); a pause on r can.
     English contractions, which the Google Books model barely counts, and your own words
     (Contacts names and other `UILexicon` terms, one-word
-    text replacements, words you kept) are read beside it. It never reads a slur, and reads
+    text replacements and custom vocabulary) are read beside it. It never reads a slur, and reads
     swear words only with Suggest swear words on (`TypingDecoder.NeverSuggest` and
     `mayOffer`, as the strip). Its weights are tuned on synthetic swipes of the
     autocorrect benchmark's held-out dev sentences and on mined sets of common words that
@@ -665,7 +665,7 @@ transcripts are not collected for personal learning.
     touch moves and a `swipe_end` line (points, decode time, readings) for fitting it to
     real fingers.
   - **Record typing logs (Settings › Privacy › Advanced › Record typing logs):** Off by default,
-    and apart from Learn how I type. A one-time migration (`migrations.typingLogsOff.v1` in the
+    A one-time migration (`migrations.typingLogsOff.v1` in the
     App Group, `TypingLogSettings.turnOffOnce`, run by the app and the keyboard at launch)
     turned it off for everyone who had it on, keeping the logs already recorded.
     Its description says what it records, and
@@ -673,14 +673,15 @@ transcripts are not collected for personal learning.
     text you type or dictate with Hex, including the text around the cursor,
     for 14 days, on this iPhone, to export or delete, never password, code or
     card fields. **Turn On** turns it on; **Cancel** leaves it off. Turning it
-    off doesn't ask. For testing and training prediction and
-    per-user touch models: the keyboard writes every touch on Hex's keys (raw
+    off doesn't ask. For user-approved troubleshooting, the keyboard writes every touch
+    on Hex's keys (raw
     position, radius, `UITouch` timestamp, the key it resolved to), every layout
     with each key's frame and touch target, what each key did to the text
     (inserts, deletes, autocorrections and undos, suggestion picks, double-space
     periods, returns), the suggestions shown, the host's text around the cursor
-    after each word and when the host changes it, and each dictation's steps
-    (heard, learned fixes, cleanup, inserted) with its outcome. One NDJSON file a
+    after each word and when the host changes it, and each dictation's processing steps
+    (heard, cleanup, formatted and inserted) with its outcome. The logs are not consumed
+    by autocorrect or used to train a personal model. One NDJSON file a
     day in the App Group (`TypingLogs/`), kept 14 days, at most 64 MB a day;
     Privacy › Advanced › Typing logs shares a day or all of them (AirDrop to a Mac) and
     deletes them. Password, one-time code, and card fields write one `skipped`
@@ -712,13 +713,11 @@ transcripts are not collected for personal learning.
   Strength below it while on: Light by default, Medium or Strong),
     then Swipe typing and Emoji (Clear emoji history while it's on), which say they need the
     full keyboard while the dictation bar is chosen, and a field to try the keyboard in.
-  - **Privacy:** "Everything stays on this iPhone", Learn how I type (what it
-    learned below the switch), and under **Advanced**, Record typing logs (off
-    by default) with its Typing logs viewer while it's on.
+  - **Privacy:** "Everything stays on this iPhone", and under **Advanced**,
+    Record typing logs (off by default) with its Typing logs viewer while it's on.
   - **Experiments:** Hinglish (Hindi in Latin letters), Greeklish (Greek in Latin
-    letters), Two-language dictation,
-    Clean up with Apple Intelligence, Adaptive touch (its status and Reset touch learning
-    below the switch), German spatial autocorrect, Korean keyboard (두벌식), Dvorak punctuation
+    letters), Two-language dictation, Clean up with Apple Intelligence,
+    German spatial autocorrect, Korean keyboard (두벌식), Dvorak punctuation
     keys, ABC under the emoji key, Keyboard themes (its Theme menu below the switch while
     it's on), Two-thumb selection, Delete swiped words letter by letter, Hide word
     suggestions, Join the keyboard when unfolded, and Multilingual model (Parakeet).
@@ -1076,7 +1075,7 @@ transcripts are not collected for personal learning.
   top-row keys are narrower), and `;` takes from the left space bar. A URL or email field keeps its
   own `.` key instead of row 1's. A `.webSearch` field (Safari's address bar) keeps
   text-field behavior—autocorrect, swipe typing, suggestions, smart punctuation, emoji and
-  Adaptive touch—but places Apple's single `.` between space and return. Upright on iPhone,
+  but places Apple's single `.` between space and return. Upright on iPhone,
   the space bar ends one quarter pitch earlier and return starts at 8.25 pitches; landscape,
   split and floating layouts use the field's trailing dot, while a docked iPad keeps its text row.
   It never gets a second dot from the comma-and-period or Dvorak punctuation experiments.
@@ -1086,8 +1085,7 @@ transcripts are not collected for personal learning.
   not offered, or unreadable (an iPhone that keeps the App Group from a keyboard without
   Full Access), a language types on its own layout. Spatial autocorrect, the touch decoder,
   swipe typing, next-key growth and the neighbouring-key cost read the keys as drawn, and
-  Adaptive touch learns each arrangement as its own key plane; typing logs' `layout` lines
-  name it (`letters`).
+  typing logs' `layout` lines name it (`letters`).
 - **Keyboard layouts (each language's letters):** English,
   Norsk (`å` ending row 1, `ø æ` row 2), Español (`ñ` ending row 2; beside English, the
   first of the two's keys, above),
@@ -1098,8 +1096,7 @@ transcripts are not collected for personal learning.
   an iPhone 17 Pro and SE, upright and turned, iOS 27.2 simulator). The apostrophe key
   (`FrenchTyping`) shows ’ right after a letter and types the apostrophe, curled as the field
   curls quotes (l’homme, qu’il), and holds ' ’ ‘ `; anywhere else it shows and types ´ (never a
-  dead key) and holds ´ ˋ ˆ ¨, as Apple's does. It is no letter, so the decoder, Adaptive touch,
-  next-letter odds and swipe typing never read it, and French autocorrect fixes a slip on either
+  dead key) and holds ´ ˋ ˆ ¨, as Apple's does. It is no letter, so the decoder, next-letter odds and swipe typing never read it, and French autocorrect fixes a slip on either
   side of an elision's apostrophe as a word of its own ("l'hpmme" → "l'homme", "k'homme" →
   "l'homme", `frenchElisionFix`). The iPad keeps its own ' and : key instead; Français (Canada) on QWERTY and Français (Suisse) on QWERTZ, as on Apple's
   "QWERTY – French" and "QWERTZ – French": the same apostrophe key ends row 2, ten keys a
@@ -1884,34 +1881,6 @@ dataset's download and its `convert.py` command.
   Whether the simulator or an iPhone has a `UITextChecker` dictionary for
   `nb` decides Norwegian autocorrect; how good those corrections are is
   unmeasured.
-- **Learn how I type:** Dictation edit inference (span location, word diff,
-  outcomes, the learning threshold, and applying fixes) is covered by unit
-  tests only. How much `documentContextBeforeInput` and
-  `documentContextAfterInput` each host app shows, and whether it calls
-  `textDidChange` after the keyboard's own edits, varies by app and is
-  unverified on a physical iPhone; when the context is cut short or missing,
-  the dictation is settled on where it was last seen or not learned from.
-- **Adaptive touch:** `FullKeyboardEngineTests` and `AutocorrectEngineTests` cover what
-  teaches it (words that stood, picks, undone fixes, retypes; never autocorrections,
-  swipes, claimed letters, strip touches or sensitive fields), contexts, the evidence
-  floor, the grip fallback, the file (size, backup exclusion, damage, reset) and the guard
-  (no new rewrite, no new join, names and your words kept). The autocorrect benchmark's
-  held-out sentences (Tatoeba text, synthetic taps; iPhone 17 simulator, iOS 27.2) with the
-  Experiment off, or on without evidence, match the keyboard without it item for item
-  (2,000 of 2,000 outputs and strip hits, English and Spanish). With a profile learned from
-  the 300 dev sentences, English WER goes from 5.24% to 5.16% (16 words fixed, 5 broken,
-  none typed right) and Spanish from 8.34% to 8.26% (12 fixed, 3 broken); the strip's hit
-  after two letters rises 0.8 and 0.3 points. With the personal centres deciding alone it
-  would be 5.04% and 8.00%: the guard holds back most of the gain. Learn how I type's
-  journal alone does better (5.00% and 8.02% in the same replay, offline): with both on,
-  5.04% and 8.04%. In an offline replay of a grip change (learned on taps 6 pt right,
-  typed 6 pt left), the profile without the fallback broke 38 English words stock got
-  right; the fallback stops at the stock centres and breaks none, and then learns the new
-  grip. Per-letter engine p95 changed by -0.09 to +0.04 ms against the Experiment off
-  (simulator noise), peak footprint by at most +0.25 MB. Real iPhones, real grips and
-  hands, host apps' text reports, Full Access off on a device (whether the switch is
-  readable, the extension's own container), and how often people retype or undo are
-  unverified.
 - **Record typing logs:** `TypingLogTests` cover the line format, day files,
   the cap, retention, the skip rule, and a real `FullKeyboardView` typing
   through the logger, whose edits replay to the field's text. Touches there are
