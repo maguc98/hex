@@ -51,11 +51,6 @@ final class FullKeyboardEngine {
     /// Where each letter of the word being typed was tapped (nil for one that came another
     /// way, such as an accent), for Spatial autocorrect.
     var tokenTaps: [CGPoint?] = []
-    /// Spatial autocorrect: where you tend to tap each letter, from its centre (Learn how I type).
-    var tapOffsets: [Character: CGVector] = [:] {
-        didSet { if tapOffsets != oldValue { syncDecoderKeys() } }
-    }
-
     /// The layout language's word list, which lets the likelier of two neighbouring letters
     /// claim a few points of the other's touch target, as Apple's keyboard does ("th" then a
     /// tap on the e/d border types e). Used only while autocorrect is on in a text field
@@ -771,7 +766,7 @@ final class FullKeyboardEngine {
 
     /// Delete right after an autocorrection takes only the space or mark after it, as Apple's
     /// keyboard does (black box, iOS 27.2), and the strip then offers what you typed
-    /// (`offeringRevert`); Adaptive touch keeps the word's taps for that revert.
+    /// (`offeringRevert`).
     func deleteBackward(takesSwipeBack: Bool = true, source: String = "key") {
         if deleteHangulBackward() { return }
         // The held space is a boundary question that deletes nothing: ask it before forgetting
@@ -784,8 +779,6 @@ final class FullKeyboardEngine {
         swipedWord = nil
         if takesSwipeBack, !deletesSwipedWordsLetterByLetter, let swiped, deleteSwipedWord(swiped) { return }
         let before = textBefore
-        if autocorrect.revertibleCorrection(before: before.map { String($0.dropLast()) }) == nil {
-            }
         if let log = typingLog {
             let deleted = target.documentContextBeforeInput?.last.map { String($0) }
             log.edit("delete", [
@@ -836,7 +829,6 @@ final class FullKeyboardEngine {
 
     // MARK: - Typing
 
-    /// `down`: where a tap's finger went down, for Adaptive touch (nil for a slide from shift).
     private func commitCharacter(_ key: KeyboardKey, at point: CGPoint) {
         guard let character = key.character else { return }
         if typeHangul(character) {
@@ -854,8 +846,6 @@ final class FullKeyboardEngine {
         if layerState.layer == .letters, typeLayoutRules(&text) { return }
         if dropsSuggestionSpace(before: text) || !correctWord(endingWith: text) {
             insert(text, source: "key", at: point)
-        }
-        if let down, layerState.layer == .letters, character.first?.isLetter == true {
         }
         logState("typed")
     }
@@ -886,9 +876,8 @@ final class FullKeyboardEngine {
     /// Puts your text replacement in place of its shortcut as `ending` (a space or a closing
     /// mark; nothing for return, whose new line follows) finishes it, as Apple's keyboard does
     /// (black box, iOS 27.2), whatever autocorrect would do. There, delete right after takes
-    /// only `ending` back, never the replacement, and keeping the shortcut never turns it
-    /// off: so no undo is recorded and nothing is learned. False, typing nothing, when no
-    /// shortcut ends the text.
+    /// only `ending` back, never the replacement. False, typing nothing, when no shortcut
+    /// ends the text.
     private func applyTextReplacement(ending: String) -> Bool {
         let before = textBefore
         guard field.takesWords, target.autocorrectionType != .no,
@@ -1019,7 +1008,6 @@ final class FullKeyboardEngine {
 
     /// The strip's revert: what you typed back in place of the latest autocorrection, without
     /// the space or mark delete took, as Apple's bubble puts it back; space then keeps it.
-    /// Learn how I type and Adaptive touch take it as an undone autocorrection.
     private func revertCorrection() {
         guard let correction = autocorrect.revertibleCorrection(before: textBefore) else {
             return refreshSuggestions()
