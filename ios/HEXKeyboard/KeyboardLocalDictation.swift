@@ -1171,12 +1171,9 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
         case started(
             sampleRate: Double,
             device: String,
-            steps: CaptureSteps,
-            noiseSuppression: Bool?,
-            autoGainControl: Bool?,
-            channelCount: Int
+            steps: CaptureSteps
         )
-        case samples(Data, peak: Float, referencePeak: Float?)
+        case samples(Data, peak: Float)
         /// The page's AudioContext or microphone track changed.
         case state(KeyboardCapturePageState)
         case stopped
@@ -1295,17 +1292,13 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
                     openedAt: (body["opened"] as? Double).map { $0 / 1000 },
                     microphoneAt: (body["mic"] as? Double).map { $0 / 1000 },
                     audioAt: (body["audio"] as? Double).map { $0 / 1000 }
-                ),
-                noiseSuppression: body["noiseSuppression"] as? Bool,
-                autoGainControl: body["autoGainControl"] as? Bool,
-                channelCount: (body["channels"] as? Int) ?? 1
+                )
             ))
         case "pcm":
             guard let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
             onEvent?(.samples(
                 data,
-                peak: Float((body["peak"] as? Double) ?? 0),
-                referencePeak: (body["referencePeak"] as? Double).map(Float.init)
+                peak: Float((body["peak"] as? Double) ?? 0)
             ))
         case "state":
             onEvent?(.state(KeyboardCapturePageState(
@@ -1397,7 +1390,7 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
         backoff = Math.min(8000, backoff * 2);
       }
     }
-    async function hexStart(label, builtIn, noiseReduction) {
+    async function hexStart(label, builtIn) {
       while (stopping) await stopping;
       if (running) return;
       running = true;
@@ -1408,12 +1401,10 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
       let s = null, c = null;
       try {
         const base = {
-          // Ask for stereo where the active input route supports it. The returned channel
-          // count is verified below; mono remains a valid fallback.
-          channelCount: { ideal: 2 },
+          channelCount: { ideal: 1 },
           echoCancellation: false,
-          noiseSuppression: !!noiseReduction,
-          autoGainControl: !!noiseReduction
+          noiseSuppression: false,
+          autoGainControl: false
         };
         const choosing = !!label || builtIn;
         let id = choosing ? await chosenMicrophone(label, builtIn) : null;
@@ -1442,99 +1433,23 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
         listen(track());
         c.onstatechange = () => report("statechange");
         source = ctx.createMediaStreamSource(stream);
-        const initialSettings = track().getSettings ? track().getSettings() : {};
-        const inputChannels = Math.max(1, Math.min(2, Number(initialSettings.channelCount) || 1));
-        node = ctx.createScriptProcessor(4096, inputChannels, 1);
-
-        // Conservative dual-channel reference cancellation (NLMS).
-        // Stereo is not assumed to mean two independent physical microphones:
-        // analyze each buffer and bypass cancellation when channels look duplicated,
-        // the reference is weak, or the primary is speech-dominant.
-        const filterTaps = 64;
-        const filterMu = 0.025;
-        const filterEpsilon = 1e-5;
-        const referenceHistory = new Float32Array(filterTaps);
-        const adaptiveWeights = new Float32Array(filterTaps);
-        let historyIndex = 0;
-        const cancellationEnabled = !!noiseReduction;
-        let cancellationFrames = 0;
-        let cancelledFrames = 0;
+        node = ctx.createScriptProcessor(4096, 1, 1);
         node.onaudioprocess = (event) => {
           if (!running && !flushed) return;
-          const inputBuffer = event.inputBuffer;
-          const input = inputBuffer.getChannelData(0);
-          const currentSettings = track() && track().getSettings ? track().getSettings() : {};
-          const hasReference = Number(currentSettings.channelCount || 1) > 1 && inputBuffer.numberOfChannels > 1;
-          const reference = hasReference ? inputBuffer.getChannelData(1) : null;
+          const input = event.inputBuffer.getChannelData(0);
           const pcm = new Int16Array(input.length);
-          let primarySumSq = 0, referenceSumSq = 0, cross = 0, differenceSumSq = 0;
-          let peak = 0, referencePeak = 0, cancelledPeak = 0;
-          if (reference) {
-            for (let i = 0; i < input.length; i++) {
-              const p = input[i], r = reference[i];
-              primarySumSq += p * p; referenceSumSq += r * r;
-              cross += p * r; differenceSumSq += (p - r) * (p - r);
-            }
-          } else {
-            for (let i = 0; i < input.length; i++) primarySumSq += input[i] * input[i];
-          }
-          const primaryRMS = Math.sqrt(primarySumSq / Math.max(1, input.length));
-          const referenceRMS = reference ? Math.sqrt(referenceSumSq / Math.max(1, input.length)) : 0;
-          const correlation = reference && primaryRMS > 1e-6 && referenceRMS > 1e-6
-            ? cross / Math.sqrt(primarySumSq * referenceSumSq) : 0;
-          const differenceRMS = reference ? Math.sqrt(differenceSumSq / Math.max(1, input.length)) : 0;
-          const duplicatedChannels = !!reference && Math.abs(correlation) > 0.995 &&
-            differenceRMS < Math.max(0.002, primaryRMS * 0.035);
-          const validReference = !!reference && referenceRMS > 0.003 && !duplicatedChannels;
-          // Block-level double-talk guard: if the target channel dominates, pass it untouched.
-          const speechDominant = primaryRMS > referenceRMS * 1.30 + 0.012;
-          const allowCancellation = cancellationEnabled && validReference && !speechDominant;
+          let peak = 0;
           for (let i = 0; i < input.length; i++) {
-            const primary = Math.max(-1, Math.min(1, input[i]));
-            let output = primary;
-            if (allowCancellation) {
-              const ref = Math.max(-1, Math.min(1, reference[i]));
-              referenceHistory[historyIndex] = ref;
-              let estimate = 0, norm = filterEpsilon, cursor = historyIndex;
-              for (let tap = 0; tap < filterTaps; tap++) {
-                const x = referenceHistory[cursor];
-                estimate += adaptiveWeights[tap] * x;
-                norm += x * x;
-                cursor = cursor === 0 ? filterTaps - 1 : cursor - 1;
-              }
-              const error = primary - estimate;
-              if (Math.abs(ref) > 0.004) {
-                const step = filterMu * error / norm;
-                cursor = historyIndex;
-                for (let tap = 0; tap < filterTaps; tap++) {
-                  adaptiveWeights[tap] += step * referenceHistory[cursor];
-                  cursor = cursor === 0 ? filterTaps - 1 : cursor - 1;
-                }
-              }
-              output = error;
-              historyIndex = (historyIndex + 1) % filterTaps;
-              cancellationFrames++;
-              if (Math.abs(estimate) > 0.001) cancelledFrames++;
-            }
-            output = Math.max(-1, Math.min(1, output));
-            peak = Math.max(peak, Math.abs(output));
-            cancelledPeak = Math.max(cancelledPeak, Math.abs(primary - output));
-            pcm[i] = output < 0 ? output * 0x8000 : output * 0x7fff;
-            if (reference) referencePeak = Math.max(referencePeak, Math.abs(reference[i]));
+            const sample = Math.max(-1, Math.min(1, input[i]));
+            peak = Math.max(peak, Math.abs(sample));
+            pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
           }
           const bytes = new Uint8Array(pcm.buffer);
           let binary = "";
-          for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-          post({
-            type: "pcm", data: btoa(binary), peak,
-            referencePeak: reference ? referencePeak : null,
-            cancellationActive: allowCancellation,
-            cancellationBypass: cancellationEnabled && !!reference && !allowCancellation,
-            cancellationReason: !reference ? "mono" : duplicatedChannels ? "duplicate channels" :
-              referenceRMS <= 0.003 ? "weak reference" : speechDominant ? "speech dominant" : null,
-            channelCorrelation: correlation, primaryRMS, referenceRMS, differenceRMS,
-            cancellationFrames, cancelledFrames, cancelledPeak
-          });
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+          }
+          post({ type: "pcm", data: btoa(binary), peak });
           if (flushed) flushed();
         };
         source.connect(node);
@@ -1545,13 +1460,10 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
           type: "started",
           rate: ctx.sampleRate,
           device: track().label,
-          channels: Math.max(1, Math.min(2, Number(applied.channelCount) || inputChannels)),
           listed,
           opened,
           mic,
-          audio: Date.now(),
-          noiseSuppression: typeof applied.noiseSuppression === "boolean" ? applied.noiseSuppression : null,
-          autoGainControl: typeof applied.autoGainControl === "boolean" ? applied.autoGainControl : null
+          audio: Date.now()
         });
       } catch (error) {
         if (stale()) return release(s, c);
