@@ -774,11 +774,10 @@ final class FullKeyboardEngine {
         if takesSwipeBack, dropsHeldSpace() { return }
         forgetTypingContext()
         // Right after a swipe, delete takes back its whole word (and the space it added),
-        // unless its experiment asks for one character at a time, as anywhere else.
+        // unless the swipe-delete preference asks for one character at a time, as elsewhere.
         let swiped = swipedWord
         swipedWord = nil
         if takesSwipeBack, !deletesSwipedWordsLetterByLetter, let swiped, deleteSwipedWord(swiped) { return }
-        let before = textBefore
         if let log = typingLog {
             let deleted = target.documentContextBeforeInput?.last.map { String($0) }
             log.edit("delete", [
