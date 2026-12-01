@@ -1085,7 +1085,7 @@ final class AutocorrectEngineTests: XCTestCase {
 
     /// TestFlight (build 56, the video): "helli" typed mid-sentence went in as "Hello". A fix
     /// brought the capital of where it came from: picked at the start of a sentence ("Helli"
-    /// to "Hello", learned), a guess iOS knows capitalised, a Contacts name that is also a word
+    /// to "Hello", a guess iOS knows capitalised, a Contacts name that is also a word
     /// ("Bell"). Apple's keyboard writes the word as the sentence needs it, and keeps the
     /// capital of a name the dictionary knows only capitalised ("Taylor").
     func testAFixBringsNoCapitalOfItsOwnMidSentence() {
@@ -1095,7 +1095,6 @@ final class AutocorrectEngineTests: XCTestCase {
             $0.guessTable = ["helli": ["Hello", "hell"], "taylr": ["Taylor"]]
             $0.completionTable = ["bel": ["belt"]]
         }
-        engine.applyLearning(TypingLearning(typos: ["hrllo": "Hello"], rejected: []))
         engine.loadLexiconEntries([("Bell", "Bell"), ("Kate", "Kate")])
         XCTAssertEqual(fix(engine, "myem helli"), "hello")
         XCTAssertEqual(fix(engine, "Helli"), "Hello", "a capital you typed stays")
