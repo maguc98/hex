@@ -820,7 +820,7 @@ final class KeyboardLocalDictation {
         }
         Self.transcribingJobs.insert(record.jobID)
         let vocabulary = CustomVocabularySettings().activeTerms
-        let hints = DictationCorrections.recognitionHints(
+        let hints = DictationVocabularyHints.recognitionHints(
             vocabulary: vocabulary,
             language: LanguageSettings().effectiveDictationLanguage
         )
@@ -900,7 +900,7 @@ final class KeyboardLocalDictation {
             Self.leaveRecording(of: job)
         }
         let vocabulary = CustomVocabularySettings().activeTerms
-        let hints = DictationCorrections.recognitionHints(
+        let hints = DictationVocabularyHints.recognitionHints(
             vocabulary: vocabulary,
             language: LanguageSettings().effectiveDictationLanguage
         )
