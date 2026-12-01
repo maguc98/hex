@@ -60,7 +60,7 @@ final class KeyboardViewController: UIInputViewController {
     private var typingLog: TypingLogger?
     /// The field the current typing log session is for.
     private var typingLogTraits: TypingLogTraits?
-    /// Follows dictations for typing logs' outcomes, apart from Learn how I type's tracker.
+    /// Follows dictations only to annotate opt-in typing-log outcomes.
     private let logDictationEdits = DictationEditTracker()
     private var pendingHostContext: DispatchWorkItem?
     /// Hides the translation note (`showTranslationNote`).
