@@ -1402,9 +1402,7 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
       try {
         const base = {
           channelCount: { ideal: 1 },
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false
+          echoCancellation: false
         };
         const choosing = !!label || builtIn;
         let id = choosing ? await chosenMicrophone(label, builtIn) : null;
