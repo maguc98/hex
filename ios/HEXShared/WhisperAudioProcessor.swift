@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 
 /// Gentle gain for whispered speech, with a smooth limiter instead of hard clipping.
@@ -28,6 +29,67 @@ nonisolated enum WhisperAudioProcessor {
         let ceiling = Float(safetyCeiling) / 32_768
         let output = min(ceiling, limited)
         return sample < 0 ? -output : output
+    }
+
+    /// Applies the same whisper-only gain to the app's mono recorder file before transcription.
+    /// Writes a temporary WAV and atomically replaces the original only after a complete pass.
+    static func amplifyFile(at url: URL, gain: Float = defaultGain) throws {
+        guard gain.isFinite, gain > 0 else { return }
+        let source = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let format = source.processingFormat
+        guard format.channelCount == 1 else { return }
+
+        let temporaryURL = url.deletingLastPathComponent()
+            .appendingPathComponent("\(url.lastPathComponent).whisper-\(UUID().uuidString).wav")
+        let backupURL = url.deletingLastPathComponent()
+            .appendingPathComponent("\(url.lastPathComponent).original-\(UUID().uuidString)")
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsFloatKey: false,
+        ]
+
+        do {
+            let output = try AVAudioFile(
+                forWriting: temporaryURL,
+                settings: settings,
+                commonFormat: .pcmFormatFloat32,
+                interleaved: false
+            )
+            let capacity: AVAudioFrameCount = 4_096
+            while true {
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+                    throw CocoaError(.coderInvalidValue)
+                }
+                try source.read(into: buffer)
+                guard buffer.frameLength > 0 else { break }
+                guard let channels = buffer.floatChannelData else {
+                    throw CocoaError(.coderInvalidValue)
+                }
+                let samples = channels[0]
+                for index in 0..<Int(buffer.frameLength) {
+                    samples[index] = amplify(samples[index], gain: gain)
+                }
+                try output.write(from: buffer)
+            }
+
+            let manager = FileManager.default
+            try manager.moveItem(at: url, to: backupURL)
+            do {
+                try manager.moveItem(at: temporaryURL, to: url)
+                try manager.removeItem(at: backupURL)
+            } catch {
+                try? manager.moveItem(at: backupURL, to: url)
+                throw error
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            try? FileManager.default.removeItem(at: backupURL)
+            throw error
+        }
     }
 
     static func amplify(_ data: Data, gain: Float = defaultGain) -> Data {
