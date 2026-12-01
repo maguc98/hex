@@ -3486,25 +3486,6 @@ final class KeyboardClipboardTests: XCTestCase {
 }
 
 
-// MARK: - Adaptive touch (Settings › Experiments)
-
-/// A text field with the traits Adaptive touch must not learn in.
-@MainActor
-private final class TraitField: KeyboardTextTarget {
-    private(set) var text = ""
-    var autocapitalizationType: UITextAutocapitalizationType? = UITextAutocapitalizationType.none
-    var autocorrectionType: UITextAutocorrectionType? = .default
-    var keyboardType: UIKeyboardType? = .default
-    var returnKeyType: UIReturnKeyType? = .default
-    var keyboardAppearance: UIKeyboardAppearance? { nil }
-    var textContentType: UITextContentType?
-    var isSecureTextEntry: Bool?
-    var documentContextBeforeInput: String? { text }
-    var hasText: Bool { !text.isEmpty }
-    func insertText(_ inserted: String) { text += inserted }
-    func deleteBackward() { if !text.isEmpty { text.removeLast() } }
-}
-
 /// A host whose proxy keeps reporting `stale` until it is cleared, as one that has not caught
 /// up to the keys' last insert yet.
 @MainActor
