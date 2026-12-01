@@ -77,8 +77,6 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
 
     /// Opens Hex's keyboard setup screen without starting a session.
     case setup
-    /// Opens the Learning page for manual sentence entry and recording.
-    case learning
     /// Opens Settings › Dictation, where Translate what I say downloads its languages: the
     /// keyboard's note after a dictation went in as spoken.
     case translationSettings
@@ -109,8 +107,6 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
             self = .setup
         case "/translation":
             self = .translationSettings
-        case "/learning":
-            self = .learning
         case "/start":
             self = .startSession(requestedAt: requestedAt)
         case "/record":
@@ -128,14 +124,14 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     /// Opens a page of Hex, starting no session.
     var opensPage: Bool {
         switch self {
-        case .setup, .translationSettings, .learning: true
+        case .setup, .translationSettings: true
         case .startSession, .startRecording: false
         }
     }
 
     var requestedAt: TimeInterval? {
         switch self {
-        case .setup, .translationSettings, .learning:
+        case .setup, .translationSettings:
             nil
         case .startSession(let ts), .startRecording(_, let ts, _):
             ts
@@ -159,9 +155,6 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
 
         case .translationSettings:
             components.path = "/translation"
-        case .learning:
-            components.path = "/learning"
-
         case .startSession(let requestedAt):
             components.path = "/start"
             if let requestedAt {
@@ -503,9 +496,6 @@ struct KeyboardBridge {
         static let fullAccessOff = "keyboard.fullAccessOff"
         static let appMicrophoneAllowed = "app.microphoneAllowed"
         static let quickWakeEnabled = "settings.quickWakeEnabled"
-        static let noiseReductionEnabled = "settings.noiseReductionEnabled"
-        static let nativeStereoChannelAvailable = "keyboard.nativeStereoChannelAvailable"
-        static let nativeStereoReferenceLevelDB = "keyboard.nativeStereoReferenceLevelDB"
         static let lastEmptyDictationAt = "keyboard.lastEmptyDictationAt"
         static let heldDictation = "keyboard.heldDictation"
         static let shownAt = "keyboard.shownAt"
@@ -684,33 +674,6 @@ struct KeyboardBridge {
     var quickWakeEnabled: Bool {
         get { defaults?.bool(forKey: Key.quickWakeEnabled) ?? false }
         nonmutating set { defaults?.set(newValue, forKey: Key.quickWakeEnabled) }
-    }
-
-    /// Background-noise suppression for dictation capture, independent of Whisper mode.
-    var noiseReductionEnabled: Bool {
-        get { defaults?.bool(forKey: Key.noiseReductionEnabled) ?? false }
-        nonmutating set { defaults?.set(newValue, forKey: Key.noiseReductionEnabled) }
-    }
-
-    /// Live telemetry from Hex's native recorder. The keyboard reads the actual second-channel
-    /// meter when the selected input really supplied stereo; nil means no reference sample.
-    var nativeStereoChannelAvailable: Bool {
-        get { defaults?.bool(forKey: Key.nativeStereoChannelAvailable) ?? false }
-        nonmutating set { defaults?.set(newValue, forKey: Key.nativeStereoChannelAvailable) }
-    }
-
-    var nativeStereoReferenceLevelDB: Float? {
-        get {
-            guard let value = defaults?.object(forKey: Key.nativeStereoReferenceLevelDB) as? NSNumber else { return nil }
-            return value.floatValue
-        }
-        nonmutating set {
-            if let newValue {
-                defaults?.set(Double(newValue), forKey: Key.nativeStereoReferenceLevelDB)
-            } else {
-                defaults?.removeObject(forKey: Key.nativeStereoReferenceLevelDB)
-            }
-        }
     }
 
     /// Whether Hex has the microphone, as the app last read it. Only the app sets this. A
