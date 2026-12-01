@@ -124,7 +124,7 @@ nonisolated struct GreeklishSettings {
 /// (`KeyboardLocalDictation`), so a style and Lowercase apply on every path.
 ///
 /// In order: Hinglish (Hindi in Latin letters, while that experiment is on) or Greeklish
-/// (Greek in Latin letters, while that one is on), learned fixes, custom vocabulary, Clean up
+/// (Greek in Latin letters, while that one is on), custom vocabulary, Clean up
 /// what I say (`CleanupTagger.cleanIfEnabled`, which guards its own memory in the keyboard),
 /// `refine` (Clean up with Apple Intelligence, only in the app), translation, the style
 /// (`TranscriptFormatter`, with Format lists' `SpokenLists` and Spoken punctuation's
@@ -138,8 +138,6 @@ nonisolated struct DictationPipeline: Sendable {
     var language: String
     /// Custom vocabulary's terms; empty while it is off.
     var vocabulary: [String] = []
-    /// Learn how I type's dictation fixes; empty while it is off.
-    var corrections: [DictationCorrection] = []
     var lowercase = false
     /// Settings › Dictation › Format lists (`SpokenLists`), inside the style.
     var formatLists = false
@@ -157,10 +155,9 @@ nonisolated struct DictationPipeline: Sendable {
 
     /// Each step's text, for Record typing logs.
     struct Stages: Equatable, Sendable {
-        /// What the speech model heard, in Latin letters for Hinglish or Greeklish: what
-        /// learning compares the inserted text with.
+        /// What the speech model heard, in Latin letters for Hinglish or Greeklish.
         var heard: String
-        /// After learned fixes.
+        /// Before custom vocabulary spelling.
         var fixed: String
         /// After custom vocabulary.
         var spelled: String
@@ -198,13 +195,13 @@ nonisolated struct DictationPipeline: Sendable {
         let heard = romanizesHindi ? HinglishRomanizer.romanize(spoken)
             : romanizesGreek ? GreeklishRomanizer.romanize(spoken)
             : spoken
-        let fixed = DictationCorrections.apply(corrections, to: translatesLatin ? spoken : heard)
+        let fixed = translatesLatin ? spoken : heard
         let spelled = VocabularySpelling.apply(vocabulary, to: fixed)
         let tagged = await CleanupTagger.cleanIfEnabled(
             spelled,
             style: style,
             language: language,
-            protectedTerms: DictationCorrections.recognitionHints(vocabulary: vocabulary, corrections: corrections)
+            protectedTerms: DictationCorrections.recognitionHints(vocabulary: vocabulary, language: language)
         )
         let refined = await refine?(tagged) ?? tagged
         let outcome = await DictationTranslator.translate(
@@ -232,7 +229,7 @@ nonisolated struct DictationPipeline: Sendable {
         )
     }
 
-    /// `text` in the style, then the vocabulary's and learned fixes' spellings again (a style
+    /// `text` in the style, then the vocabulary's spellings again (a style
     /// can lowercase a term or capitalize a sentence start: "iPhone" -> "IPhone"), then
     /// Lowercase, with Unicode's context-aware mapping, so a word-final Σ becomes ς ("ΟΔΟΣ" ->
     /// "οδος"), where Swift's `lowercased()` always gives σ, then, in French, the spaces before
@@ -247,7 +244,7 @@ nonisolated struct DictationPipeline: Sendable {
             punctuation: spokenPunctuation,
             endsWithPeriod: endsWithPeriod
         )
-        let spelled = VocabularySpelling.apply(vocabulary + DictationCorrections.spellings(corrections), to: styled)
+        let spelled = VocabularySpelling.apply(vocabulary, to: styled)
         let cased = lowercase ? spelled.lowercased(with: nil) : spelled
         return style == .verbatim ? cased : FrenchSpacing.apply(cased, language: language)
     }
