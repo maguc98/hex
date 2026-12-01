@@ -88,37 +88,9 @@ final class FullKeyboardEngine {
 
     let target: KeyboardTextTarget
     let autocorrect: AutocorrectEngine
-    /// Learn how I type (Experiments); nil while off.
-    var journal: TypingJournal? {
-        didSet { syncLearning() }
-    }
-
-    private var learning: TypingJournal? {
-        guard let journal, TypingJournal.allows(field: field, target: target) else { return nil }
-        return journal
-    }
     /// Record typing logs (Experiments); nil while it is off, in fields it skips, and in the
     /// app's fixtures. Every call through it is skipped (arguments too) while nil.
     var typingLog: TypingLogger?
-    /// Adaptive touch (Experiments): personal key centres for Spatial autocorrect, in place of
-    /// `tapOffsets`, learned from taps with evidence of what you meant. Nil while off.
-    var adaptiveTouch: AdaptiveTouch? {
-        didSet {
-            guard adaptiveTouch !== oldValue else { return }
-            adaptiveTouch?.onChange = { [weak self] in self?.syncDecoderKeys() }
-            adaptiveTouch?.clock = { [weak self] in self?.clock() ?? CACurrentMediaTime() }
-            adaptiveTouch?.forget()
-            syncAdaptiveField()
-            syncDecoderKeys()
-        }
-    }
-
-    /// Adaptive touch where this field lets it learn (plain text that allows autocorrect).
-    private var adaptiveLearning: AdaptiveTouch?
-
-    private func syncAdaptiveField() {
-        adaptiveLearning = adaptiveTouch.flatMap { AdaptiveTouch.allows(field: field, target: target) ? $0 : nil }
-    }
     var width: CGFloat = 375 { didSet { if width != oldValue { rebuildLayout() } } }
     var orientation: KeyboardOrientation = .portrait { didSet { if orientation != oldValue { rebuildLayout() } } }
     var showsGlobe = false { didSet { if showsGlobe != oldValue { rebuildLayout() } } }
