@@ -204,7 +204,6 @@ struct ContentView: View {
 
                 stageBar
 
-                voiceLearningHomeCard
 
                 if hasTranscript {
                     transcriptCard
@@ -307,53 +306,11 @@ struct ContentView: View {
         .background(HexTheme.bgDeep.ignoresSafeArea())
     }
 
-    /// The personal voice profile is a first-class home action, separate from sentence review.
-    private var voiceLearningHomeCard: some View {
-        NavigationLink {
-            VoiceLearningPage(dictation: dictation)
-        } label: {
-            SettingsCard {
-                HStack(spacing: 13) {
-                    Image(systemName: "waveform.badge.mic")
-                        .font(.system(size: 21, weight: .medium))
-                        .foregroundStyle(HexTheme.warmMic)
-                        .frame(width: 46, height: 46)
-                        .background(
-                            HexTheme.warmMic.opacity(0.13),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        )
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("声音学习")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(HexTheme.textBase)
-                        Text("学习你的发音习惯，增强嘈杂环境下的语音处理")
-                            .font(.system(size: 11))
-                            .foregroundStyle(HexTheme.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 0)
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(HexTheme.textMuted)
-                }
-                .padding(14)
-                .contentShape(Rectangle())
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("建立本机声音档案")
-    }
-
     @ViewBuilder
     private func settingsPage(_ page: SettingsPage) -> some View {
         switch page {
         case .dictation:
             DictationSettingsPage(dictation: dictation)
-        case .learning:
-            SpeechLearningLibraryPage()
         case .keyboard:
             KeyboardSettingsPage(fullAccessOn: setupMonitor.fullAccessOn)
         case .privacy:
@@ -559,45 +516,8 @@ struct ContentView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            if dictation.learningAudioStagingFailed {
-                Label("录音暂存失败；仍可点击「加入学习」保存原句和译文。", systemImage: "info.circle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(HexTheme.textMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if dictation.learningSaveFailed {
-                Label("学习记录保存失败；请点击「重试加入学习」。", systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(HexTheme.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
             HStack(spacing: 6) {
                 Spacer()
-
-                if dictation.didSaveCurrentTranscriptToLearning {
-                    Label("已加入学习", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(HexTheme.success)
-                        .padding(.horizontal, 12)
-                        .frame(height: 30)
-                        .background(HexTheme.success.opacity(0.12), in: Capsule())
-                } else if dictation.isLearningSampleReady {
-                    Button {
-                        _ = dictation.saveCurrentTranscriptToLearning()
-                    } label: {
-                        Label(
-                            dictation.learningSaveFailed ? "重试加入学习" : "加入学习",
-                            systemImage: dictation.learningSaveFailed ? "arrow.clockwise.circle.fill" : "book.closed.fill"
-                        )
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 12)
-                            .frame(height: 30)
-                            .background(HexTheme.success, in: Capsule())
-                    }
-                }
 
                 Button(dictation.copied ? String(localized: "Copied") : String(localized: "Copy")) {
                     dictation.copyTranscript()
