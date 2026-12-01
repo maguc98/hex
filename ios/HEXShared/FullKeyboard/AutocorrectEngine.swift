@@ -64,8 +64,7 @@ final class AutocorrectEngine {
         return partner.acceptsAnyLetters == true ? nil : partner
     }
     private var acceptsAnyLetters: Bool?
-    /// The keys you type on, whose neighbours price a slip: `language`'s layout, or a
-    /// partner's primary's, in `layoutLetters`'s arrangement (`setKeys`).
+    /// The current layout's key geometry, used to score nearby-letter slips.
     private(set) var layoutLanguage: KeyboardLanguage = .english
     private(set) var layoutLetters: KeyboardLetterLayout?
     private var lexiconShortcuts: [String: String] = [:]
@@ -93,11 +92,6 @@ final class AutocorrectEngine {
     /// The letter keys for `decoder`, from the current layout.
     var decoderKeys: TypingDecoder.Keys? {
         didSet { partner?.decoderKeys = decoderKeys }
-    }
-    /// The stock key centres for the current layout. Spatial autocorrect only accepts a
-    /// decoder reading when it also clears the same margin against these centres.
-    var decoderBaselineKeys: TypingDecoder.Keys? {
-        didSet { partner?.decoderBaselineKeys = decoderBaselineKeys }
     }
     /// Where each letter of the word being typed was tapped, one point per letter; nil when
     /// the keys don't know (the cursor moved, the text came from elsewhere).
@@ -300,7 +294,6 @@ final class AutocorrectEngine {
         engine.allowsSwearing = allowsSwearing
         engine.addsCapitals = addsCapitals
         engine.decoderKeys = decoderKeys
-        engine.decoderBaselineKeys = decoderBaselineKeys
         engine.decoderTaps = decoderTaps
         partner = engine
     }
@@ -308,7 +301,7 @@ final class AutocorrectEngine {
     func suppressAndKeep(_ word: String) {
         suppressedInSession.insert(word.lowercased())
         userWordsRevision += 1
-        // The partner never learns this keep itself; it only drops its copy of your words.
+        // Keep the partner's session-local suppression state in sync.
         partner?.suppressedInSession.insert(word.lowercased())
         partner?.userWordsRevision += 1
     }
@@ -1010,23 +1003,7 @@ final class AutocorrectEngine {
             || lexiconTerms.contains { $0.lowercased() == lower } || checker.isWordValid(token)
             || properNoun(for: token) != nil || partnerWord
         let previous = Self.previousWord(before, token: token)
-        var decision = decoder.decide(taps: taps, typed: lower, previous: previous, literalIsValid: valid, keys: keys)
-        if let baseline = decoderBaselineKeys, let replacement = decision?.replacement {
-            func clears(_ reading: String) -> Bool? {
-                decoder.replaces(with: reading, taps: taps, typed: lower, previous: previous, literalIsValid: valid, keys: baseline)
-            }
-            switch clears(replacement) {
-            case true?:
-                break
-            case false?:
-                // The next reading the baseline would also put in, if any: never a new rewrite,
-                // and no second search on the letter.
-                let readings = decision?.readings ?? []
-                decision?.replacement = readings.lazy.map(\.text).first { $0 != replacement && clears($0) == true }
-            case nil:
-                decision?.replacement = decoder.decide(taps: taps, typed: lower, previous: previous, literalIsValid: valid, keys: baseline)?.replacement
-            }
-        }
+        let decision = decoder.decide(taps: taps, typed: lower, previous: previous, literalIsValid: valid, keys: keys)
         decoderCache = (before, taps, partnerWord, decision)
         return decision
     }
@@ -1181,7 +1158,7 @@ final class AutocorrectEngine {
     /// the word being finished (`decoderTaps`), when Spatial autocorrect reads the space as a
     /// letter ("deli ate" -> "delicate"); nil to keep both.
     func merge(first: String, firstTaps: [CGPoint], space: CGPoint, second: String, before: String) -> String? {
-        guard isEnabled, hasDictionary, let decoder, let keys = decoderBaselineKeys ?? decoderKeys, let taps = decoderTaps,
+        guard isEnabled, hasDictionary, let decoder, let keys decoderKeys, let taps = decoderTaps,
               decoder.model.language == language.rawValue, !first.contains("'"), !second.contains("'") else { return nil }
         for word in [first, second] {
             let lower = word.lowercased()
