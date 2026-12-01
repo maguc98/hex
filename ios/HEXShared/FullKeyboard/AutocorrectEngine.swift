@@ -3,7 +3,7 @@ import UIKit
 /// One slot in the 3-column suggestion strip above the keys.
 nonisolated struct KeyboardSuggestion: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
-        /// Left slot (`"typed"`): keeps the exact characters and teaches Hex not to rewrite them.
+        /// Left slot (`"typed"`): keeps the exact characters for this word in this field.
         case keepLiteral
         /// Center slot: best replacement or completion (`autoReplace` highlights when Space will apply it).
         case primary(autoReplace: Bool)
@@ -94,10 +94,8 @@ final class AutocorrectEngine {
     var decoderKeys: TypingDecoder.Keys? {
         didSet { partner?.decoderKeys = decoderKeys }
     }
-    /// The centres Spatial autocorrect reads with Adaptive touch off (the stock ones, or
-    /// moved by Learn how I type), while `decoderKeys` has its personal ones: what space puts
-    /// in is a reading these also clear by the margin, else their own decision. Personal
-    /// centres rank readings; they never make a correction the keyboard wouldn't without them.
+    /// The stock key centres for the current layout. Spatial autocorrect only accepts a
+    /// decoder reading when it also clears the same margin against these centres.
     var decoderBaselineKeys: TypingDecoder.Keys? {
         didSet { partner?.decoderBaselineKeys = decoderBaselineKeys }
     }
