@@ -3,7 +3,6 @@ import SwiftUI
 /// The home screen's four settings pages.
 enum SettingsPage: String, Hashable, CaseIterable {
     case dictation
-    case learning
     case keyboard
     case privacy
     case experiments
@@ -11,7 +10,6 @@ enum SettingsPage: String, Hashable, CaseIterable {
     var title: String {
         switch self {
         case .dictation: String(localized: "Dictation")
-        case .learning: String(localized: "学习")
         case .keyboard: String(localized: "Keyboard")
         case .privacy: String(localized: "Privacy")
         case .experiments: String(localized: "Experiments")
@@ -21,7 +19,6 @@ enum SettingsPage: String, Hashable, CaseIterable {
     var icon: String {
         switch self {
         case .dictation: "waveform"
-        case .learning: "book.closed.fill"
         case .keyboard: "keyboard"
         case .privacy: "lock"
         case .experiments: "testtube.2"
@@ -256,13 +253,6 @@ enum SettingsSnapshotFixture {
         scene?.hasSuffix("-end") == true
     }
 
-    /// `settings-experiments-on`: Adaptive touch partway through learning, as a keyboard with
-    /// Full Access reports it.
-    static var adaptiveTouchStatus: AdaptiveTouchStatus? {
-        guard let scene, scene.hasPrefix("settings-experiments") else { return nil }
-        return scene.contains("-on") ? .learning(taps: 240) : nil
-    }
-
     /// `settings-keyboard-languages[-on]`: Keyboard › Languages, open (Automatic, or with
     /// `-on` English on QWERTZ, Français and Русский with Switch dictation too).
     static var opensKeyboardLanguages: Bool {
@@ -313,13 +303,10 @@ enum SettingsSnapshotFixture {
         LiveDictationSettings().showsPreview = true
         LiveDictationSettings().typesIntoField = on
         DictationTranslationSettings().targetLanguage = "ja"
-        TypingJournalSettings().isEnabled = on
-        TypingJournalSettings().learnsPerLanguage = on
         TypingLogSettings().isEnabled = on
         HinglishSettings().isEnabled = on
         GreeklishSettings().isEnabled = on
         TwoLanguageDictationSettings().isEnabled = on
-        AdaptiveTouchSettings().isEnabled = on
         // Settings scenes skip preparing a model, so this only draws the switch.
         MultilingualParakeetSettings().isEnabled = on
     }
