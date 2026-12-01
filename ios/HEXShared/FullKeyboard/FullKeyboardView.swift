@@ -544,22 +544,6 @@ final class FullKeyboardView: UIView {
 
     func syncSettings() {
         syncLanguage()
-        // Learn each language separately: each keyboard language's own learned words, and the
-        // partner's own; Learn how I type's journal filters its fixes the same way.
-        let learnsPerLanguage = TypingJournalSettings().learnsPerLanguage
-        if engine.autocorrect.learnsPerLanguage != learnsPerLanguage {
-            engine.autocorrect.learnsPerLanguage = learnsPerLanguage
-            engine.refreshSuggestions()
-        }
-        let journal = TypingJournal.sharedIfEnabled()
-        if engine.journal !== journal {
-            engine.journal = journal
-        }
-        // Adaptive touch keeps its averages on disk only with Full Access; without, in memory.
-        let adaptive = AdaptiveTouch.sharedIfEnabled(persistent: hostController?.hasFullAccess == true)
-        if engine.adaptiveTouch !== adaptive {
-            engine.adaptiveTouch = adaptive
-        }
         engine.korean.isEnabled = FullKeyboardSettings().koreanKeyboard
         engine.showsKeyPopups = FullKeyboardSettings().keyPopups
         engine.autoCapitalizes = FullKeyboardSettings().autoCapitalization
@@ -652,7 +636,7 @@ final class FullKeyboardView: UIView {
                 engine.refreshSuggestions()
             }
         }
-        let keys = model == nil ? [:] : (engine.journal?.current.keys ?? [:])
+        let keys = model == nil ? [:] : ([:])
         engine.tapOffsets = TypingDecoder.offsets(from: keys, layout: engine.layout)
     }
 
