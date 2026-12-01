@@ -62,12 +62,8 @@ final class DictationController {
         /// Experiments › Greeklish, read at start.
         let greeklish: Bool
         let vocabularyTerms: [String]
-        /// Learn how I type's dictation fixes, read at start; empty while it is off.
-        let personalCorrections: [DictationCorrection]
-        /// Custom vocabulary plus the learned fixes' meant words, for Apple Speech.
+        /// Custom vocabulary hints for Apple Speech.
         let recognitionHints: [String]
-        /// Whether the keyboard gets the raw transcript to learn from.
-        let sharesHeard: Bool
         let copyToPasteboard: Bool
         /// The transcriber's language (BCP 47) when the capture started.
         let language: String
@@ -93,8 +89,6 @@ final class DictationController {
     private let periodSettings: DictationPeriodSettings
     private let hinglishSettings: HinglishSettings
     private let greeklishSettings: GreeklishSettings
-    private let typingJournalSettings: TypingJournalSettings
-    private let learnedDictationCorrections: @MainActor (String?) -> [DictationCorrection]
     private let audio: any AudioManaging
     let keyboardBridge: KeyboardBridge
     private let fileManager: FileManager
@@ -114,7 +108,6 @@ final class DictationController {
     private var keyboardResultID: String?
     private var keyboardResultExpiresAt: TimeInterval?
     private var keyboardResult: String?
-    private var keyboardResultHeard: String?
     /// Why the result went in as spoken while Translate what I say was on, for the keyboard's note.
     private var keyboardResultTranslationFailure: TranslationFailure?
     /// Record typing logs: each step of the result, for the keyboard's log; nil while off.
@@ -148,19 +141,6 @@ final class DictationController {
     }
     var isModelReady = false
     var transcript = ""
-    /// The current transcript's staged Learning sample, also available to the standalone app.
-    private(set) var learningResultID: String?
-    private(set) var learningText: String?
-    private(set) var learningHeard: String?
-    private(set) var learningLanguage: String?
-    private(set) var learningTranslatedText: String?
-    private(set) var learningTranslatedLanguage: String?
-    private(set) var learningDuration: TimeInterval = 0
-    private(set) var isLearningSampleReady = false
-    private(set) var didSaveCurrentTranscriptToLearning = false
-    /// Audio staging can fail independently; it must not mark the user's save action as failed.
-    private(set) var learningAudioStagingFailed = false
-    private(set) var learningSaveFailed = false
     @ObservationIgnored var audioLevel: Float = 0
     @ObservationIgnored var loudnessDB: Float = -120
     @ObservationIgnored private var rawRecordingDuration: TimeInterval = 0
@@ -252,8 +232,6 @@ final class DictationController {
         periodSettings: DictationPeriodSettings = DictationPeriodSettings(),
         hinglishSettings: HinglishSettings = HinglishSettings(),
         greeklishSettings: GreeklishSettings = GreeklishSettings(),
-        typingJournalSettings: TypingJournalSettings = TypingJournalSettings(),
-        learnedDictationCorrections: (@MainActor (String?) -> [DictationCorrection])? = nil,
         languageSettings: LanguageSettings = LanguageSettings(),
         multilingualDownload: ParakeetUltraDownload? = nil
     ) {
@@ -277,10 +255,6 @@ final class DictationController {
         self.periodSettings = periodSettings
         self.hinglishSettings = hinglishSettings
         self.greeklishSettings = greeklishSettings
-        self.typingJournalSettings = typingJournalSettings
-        self.learnedDictationCorrections = learnedDictationCorrections ?? { language in
-            TypingJournal.storedDictationCorrections(settings: typingJournalSettings, language: language)
-        }
         self.fileManager = fileManager
         self.now = now
         self.languageSettings = languageSettings
@@ -486,58 +460,6 @@ final class DictationController {
     func clearTranscript() {
         transcript = ""
         copied = false
-        learningResultID = nil
-        learningText = nil
-        learningHeard = nil
-        learningLanguage = nil
-        learningTranslatedText = nil
-        learningTranslatedLanguage = nil
-        learningDuration = 0
-        isLearningSampleReady = false
-        didSaveCurrentTranscriptToLearning = false
-        learningAudioStagingFailed = false
-        learningSaveFailed = false
-    }
-
-    /// Saves the current transcript. If its audio staging failed, retry with the sentence and
-    /// translation as a text-only sample rather than hiding the Learning action.
-    @discardableResult
-    func saveCurrentTranscriptToLearning() -> Bool {
-        if didSaveCurrentTranscriptToLearning { return true }
-        guard let learningResultID, let learningText, isLearningSampleReady else { return false }
-
-        let store = SpeechLearningStore()
-        if store.isSavedSample(id: learningResultID) {
-            didSaveCurrentTranscriptToLearning = true
-            learningSaveFailed = false
-            return true
-        }
-
-        var saved = store.isSavedSample(id: learningResultID)
-        if !saved, store.hasPending(resultID: learningResultID) {
-            saved = store.confirmPending(resultID: learningResultID)
-                && store.isSavedSample(id: learningResultID)
-        }
-        if !saved {
-            // No pending WAV/text pair survived staging. Commit the sentence directly as a
-            // text-only sample, then verify it through the same shared store read path.
-            saved = store.saveTextSample(
-                id: learningResultID,
-                text: learningText,
-                heard: learningHeard,
-                translatedText: learningTranslatedText,
-                translatedLanguage: learningTranslatedLanguage,
-                language: learningLanguage ?? "und",
-                duration: learningDuration
-            ) && store.isSavedSample(id: learningResultID)
-        }
-        guard saved else {
-            learningSaveFailed = true
-            return false
-        }
-        didSaveCurrentTranscriptToLearning = true
-        learningSaveFailed = false
-        return true
     }
 
     func copyTranscript() {
@@ -626,7 +548,7 @@ final class DictationController {
         }
 
         switch request {
-        case .setup, .translationSettings, .learning:
+        case .setup, .translationSettings:
             // These navigation-only requests do not start a dictation handoff.
             break
 
@@ -735,7 +657,7 @@ final class DictationController {
         Task {
             let granted = await audio.requestPermission()
             guard self.jobGeneration == requestGen else { return }
-            guard !self.keyboardBridge.quickWakeEnabled || self.keyboardBridge.noiseReductionEnabled else {
+            guard !self.keyboardBridge.quickWakeEnabled else {
                 self.pendingHandoff = nil
                 self.phase = self.isModelReady ? .ready : .modelRequired
                 self.audio.deactivateSession()
@@ -827,14 +749,7 @@ final class DictationController {
         let language = transcriptionLanguageID
         CleanupTagger.prepareIfEnabled(style: effectiveStyle, language: language)
         let vocabularyTerms = customVocabularySettings.activeTerms
-        let personalCorrections = learnedDictationCorrections(language)
-        let learnedPhrases = SpeechLearningStore().recognitionHints(language: language)
-        let recognitionHints = DictationCorrections.recognitionHints(
-            vocabulary: learnedPhrases + vocabularyTerms,
-            corrections: personalCorrections,
-            language: language
-        )
-        let sharesHeard = typingJournalSettings.isEnabled
+        let recognitionHints = DictationCorrections.recognitionHints(vocabulary: vocabularyTerms, language: language)
 
         phase = .requestingPermission
         copied = false
@@ -882,9 +797,7 @@ final class DictationController {
                     hinglish: hinglish,
                     greeklish: greeklish,
                     vocabularyTerms: vocabularyTerms,
-                    personalCorrections: personalCorrections,
                     recognitionHints: recognitionHints,
-                    sharesHeard: sharesHeard,
                     copyToPasteboard: copyToPasteboard,
                     language: language
                 )
@@ -977,7 +890,6 @@ final class DictationController {
                     style: session.style,
                     language: session.language,
                     vocabulary: session.vocabularyTerms,
-                    corrections: session.personalCorrections,
                     lowercase: session.lowercase,
                     formatLists: session.formatLists,
                     spokenPunctuation: session.spokenPunctuation,
@@ -1003,42 +915,12 @@ final class DictationController {
                     self.liveActivity.endImmediately()
                 }
 
-                // Stage every successful dictation, not only a keyboard handoff. The app's
-                // transcript card uses this same pending sample so the user can save the sentence
-                // immediately beside the translation, without opening the keyboard or Learning page.
-                let resultID = UUID().uuidString
-                let spokenSentence = translated == nil ? formatted : stages.cleaned
-                let hasSpokenSentence = !spokenSentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let stagedForLearning = hasSpokenSentence && SpeechLearningStore().stagePendingAudio(
-                    from: captureURL,
-                    resultID: resultID,
-                    text: spokenSentence,
-                    heard: stages.heard,
-                    translatedText: translated == nil ? nil : formatted,
-                    translatedLanguage: stages.translatedLanguage,
-                    language: session.language,
-                    duration: finalDuration
-                )
-                self.learningResultID = hasSpokenSentence ? resultID : nil
-                self.learningText = hasSpokenSentence ? spokenSentence : nil
-                self.learningHeard = stages.heard
-                self.learningLanguage = session.language
-                self.learningTranslatedText = translated == nil ? nil : formatted
-                self.learningTranslatedLanguage = stages.translatedLanguage
-                self.learningDuration = finalDuration
-                // Keep the action available even when audio staging fails: tapping it can retry
-                // the shared-store write as a text-only learning record.
-                self.isLearningSampleReady = hasSpokenSentence
-                self.didSaveCurrentTranscriptToLearning = false
-                self.learningAudioStagingFailed = hasSpokenSentence && !stagedForLearning
-                // Only a user-initiated commit failure may switch the action to "retry".
-                self.learningSaveFailed = false
-
                 if keyboardJobID != nil {
+                    self.keyboardResultID = UUID().uuidString
+                    self.keyboardResult = formatted
                     self.keyboardResultID = resultID
                     self.keyboardResult = formatted
                     // A translation's words can't be compared with what was heard.
-                    self.keyboardResultHeard = session.sharesHeard && translated == nil ? stages.heard : nil
                     self.keyboardResultTranslationFailure = stages.translationFailure
                     self.keyboardResultStages = TypingLogSettings().isEnabled
                         ? DictationStages(
@@ -1160,7 +1042,6 @@ final class DictationController {
                 self.loudnessDB = db
                 self.audioLevel = max(0, min(1, (db + 48) / 48))
                 self.recordingDuration = session.capture.currentTime
-                self.keyboardBridge.nativeStereoReferenceLevelDB = session.capture.referencePowerDB()
                 self.publishKeyboardSnapshot(minInterval: 0.10)
 
                 if self.recordingDuration >= Self.maxCaptureDuration - 0.25 {
@@ -1293,7 +1174,6 @@ final class DictationController {
         if let expires = keyboardResultExpiresAt, expires + KeyboardSnapshot.resultOfferWindow <= currentTime {
             keyboardResultID = nil
             keyboardResult = nil
-            keyboardResultHeard = nil
             keyboardResultTranslationFailure = nil
             keyboardResultStages = nil
             keyboardResultExpiresAt = nil
@@ -1357,7 +1237,6 @@ final class DictationController {
                 resultExpiresAt: keyboardResultExpiresAt,
                 transcript: keyboardResult,
                 message: failureMessage,
-                heard: keyboardResultHeard,
                 stages: keyboardResultStages,
                 translationFailure: keyboardResultTranslationFailure,
                 messageAt: failureMessage == nil ? nil : messageAt
