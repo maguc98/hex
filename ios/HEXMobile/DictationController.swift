@@ -749,7 +749,7 @@ final class DictationController {
         let language = transcriptionLanguageID
         CleanupTagger.prepareIfEnabled(style: effectiveStyle, language: language)
         let vocabularyTerms = customVocabularySettings.activeTerms
-        let recognitionHints = DictationCorrections.recognitionHints(vocabulary: vocabularyTerms, language: language)
+        let recognitionHints = DictationVocabularyHints.recognitionHints(vocabulary: vocabularyTerms, language: language)
 
         phase = .requestingPermission
         copied = false
