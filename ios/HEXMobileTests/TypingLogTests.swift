@@ -297,7 +297,7 @@ final class TypingLogTests: XCTestCase {
             target = fixture
         }
         let defaults = UserDefaults(suiteName: "TypingLogTests-\(UUID().uuidString)")!
-        let autocorrect = AutocorrectEngine(checker: Checker(), learnedWords: LearnedWordsStore(defaults: defaults))
+        let autocorrect = AutocorrectEngine(checker: Checker())
         let view = FullKeyboardView(model: KeyboardViewModel(), target: target, autocorrect: autocorrect)
         // English, whatever dictation language the simulator's App Group holds.
         view.languageOverride = .english
