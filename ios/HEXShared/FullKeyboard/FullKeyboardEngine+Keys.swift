@@ -9,7 +9,6 @@ extension FullKeyboardEngine {
     func syncDecoderKeys() {
         guard let keys = TypingDecoder.Keys(layout: layout, offsets: tapOffsets) else { return }
         autocorrect.decoderKeys = keys
-        autocorrect.decoderBaselineKeys = nil
     }
 
     /// Hands the layout and shift to typing logs, which writes a line when either changed.
