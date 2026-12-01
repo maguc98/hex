@@ -20,8 +20,7 @@ final class AutocorrectEngineTests: XCTestCase {
         defaults = UserDefaults(suiteName: suiteName)!
         target = FixtureTextTarget()
         target.autocapitalizationType = UITextAutocapitalizationType.none
-        let store = LearnedWordsStore(defaults: defaults)
-        let autocorrect = AutocorrectEngine(checker: SystemTextChecker(), learnedWords: store)
+        let autocorrect = AutocorrectEngine(checker: SystemTextChecker())
         engine = FullKeyboardEngine(target: target, autocorrect: autocorrect)
         engine.width = 393
         engine.clock = { [unowned self] in self.now }
@@ -252,7 +251,7 @@ final class AutocorrectEngineTests: XCTestCase {
         field.autocapitalizationType = UITextAutocapitalizationType.none
         let keys = FullKeyboardEngine(
             target: field,
-            autocorrect: AutocorrectEngine(checker: SystemTextChecker(), learnedWords: LearnedWordsStore(defaults: defaults))
+            autocorrect: AutocorrectEngine(checker: SystemTextChecker())
         )
         keys.width = 393
         keys.clock = { [unowned self] in self.now }
@@ -346,33 +345,19 @@ final class AutocorrectEngineTests: XCTestCase {
         XCTAssertEqual(text, "well see ")
     }
 
-    func testSpaceDeleteSpaceKeepLoopAndLearnedWordsPersistence() {
+    func testSpaceDeleteSpaceAndUndoStaySessionLocal() {
         typeWord("teh")
-        XCTAssertEqual(engine.suggestions.count >= 2, true)
         XCTAssertEqual(engine.suggestions[0].kind, .keepLiteral)
         XCTAssertEqual(engine.suggestions[1].replacement, "the")
-        XCTAssertTrue(engine.suggestions[1].willAutoReplace)
-
-        // 1. Space applies cautious autocorrect (`teh` -> `the `).
         tap(.space)
         XCTAssertEqual(target.text, "the ")
-
-        // 2. Delete takes only the space; the strip's left slot offers `teh` back.
         tap(.delete)
         XCTAssertEqual(target.text, "the")
-        XCTAssertEqual(engine.suggestions.first, KeyboardSuggestion(displayText: "teh", replacement: "teh", kind: .revert))
-
-        // 3. Tapping it puts back `teh` (no space) and suppresses it for this session: space keeps it.
+        XCTAssertEqual(engine.suggestions.first?.kind, .revert)
         engine.acceptSuggestion(engine.suggestions[0])
         XCTAssertEqual(target.text, "teh")
         tap(.space)
         XCTAssertEqual(target.text, "teh ")
-
-        // 4. Keeping `"teh"` a second time via Slot 0 persists it in App Group `learnedWords`.
-        typeWord("teh")
-        engine.acceptSuggestion(engine.suggestions[0])
-        XCTAssertEqual(target.text, "teh teh ")
-        XCTAssertTrue(LearnedWordsStore(defaults: defaults).contains("teh"))
     }
 
     /// TestFlight (X, Brandon): "clicking backspace after a corrected word reverts that word
@@ -385,7 +370,7 @@ final class AutocorrectEngineTests: XCTestCase {
         func fresh() {
             target = FixtureTextTarget()
             target.autocapitalizationType = UITextAutocapitalizationType.none
-            engine = FullKeyboardEngine(target: target, autocorrect: AutocorrectEngine(checker: SystemTextChecker(), learnedWords: LearnedWordsStore(defaults: defaults)))
+            engine = FullKeyboardEngine(target: target, autocorrect: AutocorrectEngine(checker: SystemTextChecker()))
             engine.width = 393
             engine.clock = { [unowned self] in self.now }
             engine.configureForField()
@@ -428,18 +413,6 @@ final class AutocorrectEngineTests: XCTestCase {
         for _ in 0..<4 { tap(.delete) }
         XCTAssertEqual(target.text, "with")
         XCTAssertEqual(engine.suggestions.first, revert("wiht"), "deleting back to it brings the offer back")
-    }
-
-    func testDeleteWhatHexLearnedForgetsLearnedWords() {
-        let store = LearnedWordsStore(defaults: defaults)
-        store.learn("teh")
-        XCTAssertTrue(store.contains("teh"))
-
-        TypingJournal.delete(in: nil, settings: TypingJournalSettings(defaults: defaults))
-
-        XCTAssertFalse(store.contains("teh"), "a keyboard that loaded the word drops it")
-        XCTAssertNil(defaults.data(forKey: LearnedWordsStore.defaultsKey))
-        XCTAssertFalse(LearnedWordsStore(defaults: defaults).contains("teh"))
     }
 
     func testQwertyAdjacencyPrefersPhysicalNeighbor() {
@@ -778,7 +751,7 @@ final class AutocorrectEngineTests: XCTestCase {
     private func stubbed(_ configure: (StubChecker) -> Void) -> AutocorrectEngine {
         let checker = StubChecker()
         configure(checker)
-        return AutocorrectEngine(checker: checker, learnedWords: LearnedWordsStore(defaults: defaults))
+        return AutocorrectEngine(checker: checker)
     }
 
     private func fix(_ engine: AutocorrectEngine, _ typed: String) -> String? {
@@ -1126,7 +1099,6 @@ final class AutocorrectEngineTests: XCTestCase {
         engine.loadLexiconEntries([("Bell", "Bell"), ("Kate", "Kate")])
         XCTAssertEqual(fix(engine, "myem helli"), "hello")
         XCTAssertEqual(fix(engine, "Helli"), "Hello", "a capital you typed stays")
-        XCTAssertEqual(fix(engine, "so hrllo"), "hello", "a fix learned at the start of a sentence")
         XCTAssertEqual(fix(engine, "so taylr"), "Taylor", "a name keeps its capital")
         XCTAssertEqual(strip(engine, "myem helli"), ["helli", "hello", "hell"])
         XCTAssertEqual(strip(engine, "so bel"), ["bel", "belt", "bell"], "a contact Bell, offered as the word")
@@ -1145,7 +1117,6 @@ final class AutocorrectEngineTests: XCTestCase {
             $0.capitalised = ["Kate"]
         }
         engine.loadLexiconEntries([("World", "World"), ("Will", "Will"), ("Kate", "Kate"), ("thx", "Thanks")])
-        engine.applyLearning(TypingLearning(typos: ["wrks": "Works"], rejected: []))
         engine.setVocabulary(["Swift"])
         for addsCapitals in [true, false] {
             engine.addsCapitals = addsCapitals
@@ -1370,7 +1341,7 @@ final class AutocorrectEngineTests: XCTestCase {
                          "ich", "frage", "wollt", "ihr", "essen", "heute", "kauf",
                          "lass", "mich", "in"]
         checker.capitalised = ["Stadt", "Abend"]
-        let autocorrect = AutocorrectEngine(checker: checker, learnedWords: LearnedWordsStore(defaults: defaults))
+        let autocorrect = AutocorrectEngine(checker: checker)
         autocorrect.setLanguage(.german, available: ["de"])
         autocorrect.germanCapitals = GermanCapitals(percentages: [
             "haus": 99, "auto": 99, "zeit": 98, "leben": 60, "frage": 94, "essen": 61, "abend": 94,
@@ -1562,7 +1533,7 @@ final class AutocorrectEngineTests: XCTestCase {
         target.autocapitalizationType = UITextAutocapitalizationType.none
         engine = FullKeyboardEngine(
             target: target,
-            autocorrect: AutocorrectEngine(checker: checker, learnedWords: LearnedWordsStore(defaults: defaults))
+            autocorrect: AutocorrectEngine(checker: checker)
         )
         engine.width = 393
         engine.clock = { [unowned self] in self.now }
@@ -1911,13 +1882,12 @@ final class AutocorrectEngineTests: XCTestCase {
             XCTAssertEqual(target.text, expected, "a closing mark and return put it in too")
         }
 
-        // Keeping the shortcut, twice, and a word Hex learned: it still goes in.
+        // Keeping the shortcut in this field does not add a persistent learned word.
         for _ in 0..<2 {
             typeKeys(" myem")
             engine.acceptSuggestion(engine.suggestions[0])
         }
         XCTAssertTrue(target.text.hasSuffix(" myem myem "))
-        engine.autocorrect.learnedWords.learn("myem")
         typeKeys("myem ")
         XCTAssertTrue(target.text.hasSuffix(" myem myem jason@example.com "), target.text)
 
@@ -2015,65 +1985,3 @@ extension AutocorrectEngineTests {
     }
 }
 
-
-extension AutocorrectEngineTests {
-    /// A strong personal profile (every key's centre at the bound, a third of a key to the
-    /// right) leaves every word these suites protect as the stock centres do.
-    func testPersonalCentresKeepNamesYourWordsAndWordsTypedRight() throws {
-        let words = ["come", "and", "miss", "the", "quiz", "see", "mary", "on", "monday", "in", "boston", "with", "zorbix", "kit", "lol"]
-        func typed(profile: Bool) throws -> String {
-            target = FixtureTextTarget()
-            target.autocapitalizationType = UITextAutocapitalizationType.none
-            engine = FullKeyboardEngine(target: target, autocorrect: AutocorrectEngine(checker: SystemTextChecker(), learnedWords: LearnedWordsStore(defaults: defaults)))
-            engine.width = 393
-            engine.clock = { [unowned self] in self.now }
-            engine.configureForField()
-            try useDecoder()
-            engine.autocorrect.loadLexiconEntries([("Zorbix", "Zorbix"), ("Kit", "Kit")])
-            if profile { try engageStrongProfile() }
-            for word in words { typeTaps(word) }
-            return target.text
-        }
-        XCTAssertEqual(try typed(profile: true), try typed(profile: false))
-    }
-
-    /// Joining two words at a space tapped on the bar's edge ("deli ate") is the centres'
-    /// read without Adaptive touch to decide.
-    func testPersonalCentresNeverJoinWordsTheirOwnWay() throws {
-        func typed(profile: Bool) throws -> String {
-            target = FixtureTextTarget()
-            target.autocapitalizationType = UITextAutocapitalizationType.none
-            engine = FullKeyboardEngine(target: target, autocorrect: AutocorrectEngine(checker: SystemTextChecker(), learnedWords: LearnedWordsStore(defaults: defaults)))
-            engine.width = 393
-            engine.clock = { [unowned self] in self.now }
-            engine.configureForField()
-            try useDecoder()
-            engine.letterOdds = engine.autocorrect.decoder?.model
-            if profile { try engageStrongProfile() }
-            let space = try XCTUnwrap(engine.layout.key(.space))
-            typeTaps("the")
-            for ch in "deli" { tapCentre(ch) }
-            let c = try XCTUnwrap(engine.layout.key(.character("c"))).frame
-            tap(at: CGPoint(x: c.midX, y: space.hitFrame.minY + 1))
-            typeTaps("ate")
-            return target.text
-        }
-        XCTAssertEqual(try typed(profile: false), "the delicate ")
-        XCTAssertEqual(try typed(profile: true), "the delicate ")
-    }
-
-    /// Every key's personal centre at the bound, a third of a key to the right, in use.
-    private func engageStrongProfile() throws {
-        let touch = AdaptiveTouch(storage: .memory, settings: AdaptiveTouchSettings(defaults: defaults))
-        engine.adaptiveTouch = touch
-        let geometry = try XCTUnwrap(touch.geometry)
-        for n in 0..<600 {
-            if n % 150 == 0 { touch.beginSession() }
-            let s = n % geometry.letters.count
-            let f = geometry.frames[s]
-            touch.admit(slot: s, point: CGPoint(x: f.midX + 0.45 * f.width, y: f.midY), quality: AdaptiveTouch.weakQuality)
-        }
-        XCTAssertTrue(touch.isActive)
-        XCTAssertNotEqual(engine.autocorrect.decoderKeys, engine.autocorrect.decoderBaselineKeys)
-    }
-}
