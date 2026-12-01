@@ -219,7 +219,7 @@ final class CustomVocabularySettingsTests: XCTestCase {
 final class DictationRecognitionHintTests: XCTestCase {
     func testOnlyExplicitVocabularyIsProvidedAsRecognitionHints() {
         let vocabulary = ["Claude", "OpenCode", "Custom Term", "Claude", "iPhone"]
-        let hints = DictationCorrections.recognitionHints(vocabulary: vocabulary)
+        let hints = DictationVocabularyHints.recognitionHints(vocabulary: vocabulary)
         XCTAssertEqual(hints, ["Claude", "OpenCode", "Custom Term", "iPhone"])
     }
 }
