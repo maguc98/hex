@@ -917,8 +917,6 @@ final class DictationController {
                 if keyboardJobID != nil {
                     self.keyboardResultID = UUID().uuidString
                     self.keyboardResult = formatted
-                    self.keyboardResultID = resultID
-                    self.keyboardResult = formatted
                     // A translation's words can't be compared with what was heard.
                     self.keyboardResultTranslationFailure = stages.translationFailure
                     self.keyboardResultStages = TypingLogSettings().isEnabled
