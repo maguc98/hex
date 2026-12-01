@@ -505,10 +505,50 @@ struct KeyboardBridge {
     private let defaults: UserDefaults?
     private let encoder = JSONEncoder()
     private static let legacyQwenCleanupVersion = "settings.legacyQwenCleanupVersion"
+    private static let removedFeaturesCleanupVersion = "settings.removedLearningNoiseCleanupVersion"
     private let decoder = JSONDecoder()
 
     init(defaults: UserDefaults? = UserDefaults(suiteName: Self.appGroup)) {
         self.defaults = defaults
+        // Remove preferences and local files left by the now-deleted personal-learning,
+        // adaptive-touch and noise-reduction features. This is one-time and stays on-device.
+        if let defaults, defaults.integer(forKey: Self.removedFeaturesCleanupVersion) < 1 {
+            let removedExactKeys: Set<String> = [
+                "experiments.typingJournal",
+                "experiments.learnPerLanguage",
+                "experiments.adaptiveTouch",
+                "settings.noiseReductionEnabled",
+                "settings.appVoiceProcessingEnabled",
+                "keyboard.nativeStereoChannelAvailable",
+                "keyboard.nativeStereoReferenceLevelDB",
+                "speechLearning.pending.v1",
+                "speechLearning.samples.v1",
+                "adaptiveTouch.summary.taps",
+                "typingJournal.disabledDictationFixes",
+                "typingJournal.erasedAt",
+            ]
+            for key in defaults.dictionaryRepresentation().keys {
+                if removedExactKeys.contains(key)
+                    || key.hasPrefix("keyboard.learnedWords")
+                    || key.hasPrefix("typingJournal.")
+                    || key.hasPrefix("adaptiveTouch.")
+                    || key.hasPrefix("speechLearning.") {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+
+            let manager = FileManager.default
+            if let group = manager.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroup) {
+                try? manager.removeItem(at: group.appendingPathComponent("typing-journal.json"))
+                try? manager.removeItem(at: group.appendingPathComponent("Library/Application Support/HEXSpeechLearning", isDirectory: true))
+            }
+            if let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                try? manager.removeItem(at: support.appendingPathComponent("AdaptiveTouch", isDirectory: true))
+                try? manager.removeItem(at: support.appendingPathComponent("HEXSpeechLearning", isDirectory: true))
+            }
+            defaults.set(1, forKey: Self.removedFeaturesCleanupVersion)
+        }
+
         // Remove the API key left by older Qwen3-ASR builds; the engine and setting are gone.
         if let defaults, defaults.integer(forKey: Self.legacyQwenCleanupVersion) < 1 {
             defaults.removeObject(forKey: "settings.qwenAPIKey")
