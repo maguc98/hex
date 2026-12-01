@@ -521,6 +521,8 @@ struct KeyboardBridge {
                 "settings.appVoiceProcessingEnabled",
                 "keyboard.nativeStereoChannelAvailable",
                 "keyboard.nativeStereoReferenceLevelDB",
+                "keyboard.snapshot",
+                "keyboard.heldDictation",
                 "speechLearning.pending.v1",
                 "speechLearning.samples.v1",
                 "adaptiveTouch.summary.taps",
