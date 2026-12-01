@@ -229,8 +229,6 @@ final class SystemAudioManager: AudioManaging {
 
     func deactivateSession() {
         stopKeepalive()
-        KeyboardBridge().nativeStereoChannelAvailable = false
-        KeyboardBridge().nativeStereoReferenceLevelDB = nil
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
