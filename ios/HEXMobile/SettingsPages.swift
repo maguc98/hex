@@ -745,7 +745,7 @@ struct PrivacySettingsPage: View {
             SettingsSectionHeader(title: "Advanced")
 
             SettingsCard {
-                // Apart from Learn how I type: this keeps everything, to export and train on.
+                // Optional diagnostic export only; these records are never used by autocorrect or a personal model.
                 // Turning it on asks first (App Review 2.5.14); turning it off doesn't.
                 SettingsToggleRow(
                     title: String(localized: "Record typing logs"),
