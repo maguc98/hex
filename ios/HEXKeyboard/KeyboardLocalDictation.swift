@@ -1590,7 +1590,7 @@ enum KeyboardSpeech {
             options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse)
         )
         let file = try AVAudioFile(forReading: url)
-        // Learn how I type's meant words, best effort, as the app does for custom vocabulary.
+        // Pass explicitly configured custom-vocabulary hints to on-device speech analysis.
         if !hints.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = hints
