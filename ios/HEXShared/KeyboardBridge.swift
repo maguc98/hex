@@ -191,9 +191,8 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
     let resultExpiresAt: TimeInterval?
     let transcript: String?
     let message: String?
-    /// The raw transcript behind `transcript`, before cleanup and formatting, sent only while
-    /// Learn how I type is on so the keyboard can tell misheard words from formatting.
-    /// Nil when it can't be learned from (translated) or the experiment is off.
+    /// The raw transcript behind `transcript`, before cleanup and formatting. Present only
+    /// when the user has explicitly enabled typing logs, for that diagnostic record.
     let heard: String?
     /// Record typing logs: what each step of the dictation made of it, sent only while
     /// that experiment is on.
@@ -366,7 +365,7 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
 nonisolated struct KeyboardHeldDictation: Codable, Equatable, Sendable {
     let id: String
     let text: String
-    /// Learn how I type's raw transcript, as `KeyboardSnapshot.heard`.
+    /// Raw transcript retained only for the user's explicitly enabled typing-log record.
     let heard: String?
     /// The field it was started in (`UITextDocumentProxy.documentIdentifier`), when UIKit named it.
     let document: UUID?
