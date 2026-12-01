@@ -201,7 +201,7 @@ nonisolated struct DictationPipeline: Sendable {
             spelled,
             style: style,
             language: language,
-            protectedTerms: DictationCorrections.recognitionHints(vocabulary: vocabulary, language: language)
+            protectedTerms: DictationVocabularyHints.recognitionHints(vocabulary: vocabulary, language: language)
         )
         let refined = await refine?(tagged) ?? tagged
         let outcome = await DictationTranslator.translate(
