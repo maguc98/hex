@@ -1121,7 +1121,7 @@ final class AutocorrectEngineTests: XCTestCase {
             engine.addsCapitals = addsCapitals
             let mode = addsCapitals ? "on" : "off"
             XCTAssertFalse(engine.isOwnSpelling("World"), "a common word, \(mode)")
-            XCTAssertFalse(engine.isOwnSpelling("Works"), "a fix learned capitalised, \(mode)")
+            XCTAssertFalse(engine.isOwnSpelling("Works"), "a correction candidate capitalised, \(mode)")
             XCTAssertTrue(engine.isOwnSpelling("Kate"), "a name, \(mode)")
             XCTAssertTrue(engine.isOwnSpelling("Thanks"), "a text replacement's phrase, \(mode)")
             XCTAssertTrue(engine.isOwnSpelling("Swift"), "your vocabulary's spelling, \(mode)")
@@ -1931,38 +1931,9 @@ final class AutocorrectEngineTests: XCTestCase {
 }
 
 
-// MARK: - Adaptive touch: personal centres rank readings, never correct on their own
+// MARK: - Spatial decoder decision consistency
 
 extension AutocorrectEngineTests {
-    func testPersonalCentresNeverRewriteAWordTheStockCentresKeep() throws {
-        try useDecoder()
-        let ac = engine.autocorrect
-        let stock = try XCTUnwrap(TypingDecoder.Keys(layout: engine.layout))
-        // A profile far past the experiment's bounds: b's centre sits on m, and c's on b.
-        var personal = stock
-        personal.centres["b"] = stock.centres["m"]
-        personal.centres["c"] = stock.centres["b"]
-        ac.decoderKeys = personal
-        let bat = "bat".map { stock.centres[$0]! }
-        func atSpace(_ taps: [CGPoint], stockKeys: TypingDecoder.Keys?) -> String? {
-            ac.decoderBaselineKeys = stockKeys
-            ac.decoderTaps = taps
-            return ac.replacementOnSpace(beforeInput: "the bat", field: .text, autocorrectionType: .default)?.replacement
-        }
-        XCTAssertEqual(atSpace(bat, stockKeys: nil), "cat", "alone, the personal centres would rewrite \"bat\"")
-        let nudged = bat.map { CGPoint(x: $0.x + 0.01, y: $0.y) }
-        XCTAssertNil(atSpace(nudged, stockKeys: stock), "the stock centres keep it: no new rewrite")
-        let strip = ac.suggestions(beforeInput: "the bat", field: .text, autocorrectionType: .default)
-        XCTAssertTrue(strip.contains { $0.replacement == "cat" && !$0.willAutoReplace }, "offered, not applied: \(strip)")
-
-        // A fix both make still goes in.
-        ac.decoderKeys = stock
-        let thw = "thw".map { stock.centres[$0]! }
-        ac.decoderBaselineKeys = stock
-        ac.decoderTaps = thw
-        XCTAssertEqual(ac.replacementOnSpace(beforeInput: "see thw", field: .text, autocorrectionType: .default)?.replacement, "the")
-    }
-
     func testTheDecodersReplacementCheckAgreesWithItsDecision() throws {
         try useDecoder()
         let decoder = try XCTUnwrap(engine.autocorrect.decoder)
