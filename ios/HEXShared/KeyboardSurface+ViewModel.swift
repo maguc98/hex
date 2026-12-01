@@ -91,21 +91,6 @@ final class KeyboardViewModel: ObservableObject {
     /// the keyboard came back in another field): the full keyboard's strip and the dictation
     /// bar's top row offer Paste dictation, which calls `onPasteDictation`.
     @Published var offeredDictation: String?
-    /// The most recently inserted voice result that still has a staged local audio sample.
-    @Published private(set) var speechLearningResultID: String?
-    @Published private(set) var didLearnSpeechSample = false
-    @Published private(set) var speechLearningSaveFailed = false
-    private(set) var speechLearningText: String?
-    private(set) var speechLearningHeard: String?
-    private(set) var speechLearningLanguage: String?
-    private(set) var speechLearningTranslation: String?
-    private(set) var speechLearningTranslationLanguage: String?
-    private(set) var speechLearningDuration: TimeInterval = 0
-
-    var canLearnSpeechSample: Bool {
-        hasFullAccess && (stagePhase == .idle || stagePhase == .failed) && speechLearningResultID != nil
-    }
-
     /// Duration shown beside Paste dictation when the keyboard closed during recording.
     @Published private(set) var offeredDictationStoppedAfter: TimeInterval?
     private var stoppedNoteWork: Task<Void, Never>?
@@ -173,33 +158,6 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
-    // The reference channel's level history is read by a lightweight TimelineView/Canvas;
-    // only availability is published, so audio buffers don't invalidate the whole keyboard.
-    @Published private(set) var hasLiveNoiseReferenceChannel = false
-    @Published private(set) var noiseReferenceState: KeyboardNoiseReferenceState = .idle
-    private(set) var noiseReferenceWaveformLevels: [Float] = []
-
-    func updateNoiseReference(levelDB: Float?, state: KeyboardNoiseReferenceState) {
-        if noiseReferenceState != state {
-            noiseReferenceState = state
-        }
-        let available = state == .available
-        if hasLiveNoiseReferenceChannel != available {
-            hasLiveNoiseReferenceChannel = available
-            if available { noiseReferenceWaveformLevels.removeAll(keepingCapacity: true) }
-        }
-        guard available, let levelDB, levelDB.isFinite else {
-            if !available { noiseReferenceWaveformLevels.removeAll(keepingCapacity: true) }
-            return
-        }
-
-        let normalized = min(1, max(0, (levelDB + 60) / 60))
-        noiseReferenceWaveformLevels.append(normalized)
-        if noiseReferenceWaveformLevels.count > 36 {
-            noiseReferenceWaveformLevels.removeFirst(noiseReferenceWaveformLevels.count - 36)
-        }
-    }
-
     // Non-published live telemetry read directly by `DotScopeHostView` / button tap handlers
     // so 25–30 Hz polling never invalidates SwiftUI views mid-spring.
     var liveLoudnessDB: Float = -62.0
@@ -241,7 +199,6 @@ final class KeyboardViewModel: ObservableObject {
     var onReturn: (() -> Void)?
     var onOpenURL: ((URL) -> Void)?
     var onPasteDictation: (() -> Void)?
-    var onLearnSpeechSample: (() -> Void)?
     /// The dictation bar's light haptic for each press; the keyboard allows it with Full
     /// Access and Experiments › Haptics, as the full keyboard's keys.
     var onKeyFeedback: (() -> Void)?
