@@ -1158,7 +1158,7 @@ final class AutocorrectEngine {
     /// the word being finished (`decoderTaps`), when Spatial autocorrect reads the space as a
     /// letter ("deli ate" -> "delicate"); nil to keep both.
     func merge(first: String, firstTaps: [CGPoint], space: CGPoint, second: String, before: String) -> String? {
-        guard isEnabled, hasDictionary, let decoder, let keys decoderKeys, let taps = decoderTaps,
+        guard isEnabled, hasDictionary, let decoder, let keys = decoderKeys, let taps = decoderTaps,
               decoder.model.language == language.rawValue, !first.contains("'"), !second.contains("'") else { return nil }
         for word in [first, second] {
             let lower = word.lowercased()
