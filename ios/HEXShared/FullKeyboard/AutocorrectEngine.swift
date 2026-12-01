@@ -564,8 +564,8 @@ final class AutocorrectEngine {
         if corrects, autoFix == nil {
             if language.usesEnglishFixes, let suggested = Self.suggestOnlyContractions[lower] {
                 pool.append(Self.matchCase(of: token, onto: suggested))
-            } else if !suppressedInSession.contains(lower), !learning.rejected.contains(lower),
-                      , let accented = language.accentSuggestions[lower] {
+            } else if !suppressedInSession.contains(lower),
+                      let accented = language.accentSuggestions[lower] {
                 // Offered, never put in by space: the plain spelling is a word of its own
                 // ("e" is "and", "ce" is "to us"), as the contractions above are.
                 pool.append(cased(accented, typed: token))
@@ -661,9 +661,7 @@ final class AutocorrectEngine {
         self.beforeInput = beforeInput
         partner?.beforeInput = beforeInput
         let lower = token.lowercased()
-        guard !suppressedInSession.contains(lower),
-              !learning.rejected.contains(lower),
-               else { return nil }
+        guard !suppressedInSession.contains(lower) else { return nil }
         guard isEnabled, hasDictionary, !Self.shorthandAllowlist.contains(lower) else { return nil }
         guard let fix = cautiousReplacement(for: token) else { return nil }
         return (token, fix)
@@ -977,15 +975,11 @@ final class AutocorrectEngine {
         return lowered == token ? nil : lowered
     }
 
-    /// Whether `word`, capitals and all, is one of your own spellings: a Contacts name or
-    /// other `UILexicon` term, a text replacement's output, a word you kept twice, or a fix
-    /// Hex learned from you. Auto-capitalization off leaves their capitals alone, except a
-    /// capital that `withoutStrayCapital` drops: a Contacts name or learned fix that is also a
-    /// common word ("Will", "World") stays lowercase mid-sentence either way.
+    /// Whether `word`, capitals and all, is an explicit user spelling from the iOS lexicon
+    /// or text replacement. Auto-capitalization off leaves those capitals alone.
     func isOwnSpelling(_ word: String) -> Bool {
         lexiconShortcuts.values.contains(word)
-            || ((lexiconTerms.contains(word) || learning.typos.values.contains(word) || )
-                && withoutStrayCapital(word, typed: "") == word)
+            || (lexiconTerms.contains(word) && withoutStrayCapital(word, typed: "") == word)
     }
 
     /// The very common two-letter word (the language's `commonTwoLetterWords`, commonest
@@ -1187,15 +1181,14 @@ final class AutocorrectEngine {
 
     /// One word in place of `first`, a space tapped near the letter row's edge (`space`) and
     /// the word being finished (`decoderTaps`), when Spatial autocorrect reads the space as a
-    /// letter ("deli ate" -> "delicate"); nil to keep both. `before` is the text up to the
-    /// end of `first`. `first` and `firstTaps` are as you typed them.
+    /// letter ("deli ate" -> "delicate"); nil to keep both.
     func merge(first: String, firstTaps: [CGPoint], space: CGPoint, second: String, before: String) -> String? {
         // Adaptive touch's personal centres never join words: the centres read without it decide.
         guard isEnabled, hasDictionary, let decoder, let keys = decoderBaselineKeys ?? decoderKeys, let taps = decoderTaps,
               decoder.model.language == language.rawValue, !first.contains("'"), !second.contains("'") else { return nil }
         for word in [first, second] {
             let lower = word.lowercased()
-            if suppressedInSession.contains(lower) || learning.rejected.contains(lower)
+            if suppressedInSession.contains(lower)
                 || Self.shorthandAllowlist.contains(lower) || lexiconTerms.contains(where: { $0.lowercased() == lower }) {
                 return nil
             }
