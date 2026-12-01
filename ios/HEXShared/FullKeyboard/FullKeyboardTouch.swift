@@ -36,8 +36,7 @@ extension FullKeyboardEngine {
         /// small move then keeps it rather than sliding back (`letterReach`).
         var claimed = false
         /// Where the finger went down, before a strip touch moved onto row 1 (Adaptive touch).
-        var downPoint: CGPoint = .zero
-    }
+        }
 
     /// A press that types the character key it slides onto: 123, ABC and #+= (with a page to
     /// go back to), and shift.
