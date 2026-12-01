@@ -5,9 +5,9 @@ import UIKit
 /// field change: the letter keys to read taps against, and the keys' and shift's state.
 @MainActor
 extension FullKeyboardEngine {
-    /// The letter keys Spatial autocorrect scores taps against: this layout's built-in tap offsets.
+    /// The letter keys Spatial autocorrect scores taps against, using the stock layout geometry.
     func syncDecoderKeys() {
-        guard let keys = TypingDecoder.Keys(layout: layout, offsets: tapOffsets) else { return }
+        guard let keys = TypingDecoder.Keys(layout: layout, offsets: [:]) else { return }
         autocorrect.decoderKeys = keys
     }
 
