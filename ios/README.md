@@ -534,10 +534,9 @@ transcripts are not collected for personal learning.
     off keep it off. A noisy-channel decoder
     (`TypingDecoder`) replaces `UITextChecker`'s one-edit guesses on space and in the
     strip for English and Spanish: each tap is scored against every letter with a 2D
-    Gaussian around the key (shifted by Learn how I type's tap offsets when it has 20
-    or more taps on a letter), words are found with a beam search over a memory-mapped
-    word list and over your own words (Contacts names and other `UILexicon` terms,
-    one-word text replacements, words you kept, fixes Hex learned), a word-pair language
+    Gaussian around the stock key centres, words are found with a beam search over a memory-mapped
+    word list and explicitly configured words (Contacts names and other `UILexicon` terms,
+    one-word text replacements and the user's custom vocabulary), a word-pair language
     model weighs them by the word before, a missed space is tried by splitting the taps,
     accented letters read from their base key (é from e), and what you typed is replaced
     only when the best reading beats it by a margin (more when what you typed is a word,
@@ -549,7 +548,7 @@ transcripts are not collected for personal learning.
     spaces are no less likely than the run; those can replace a run the whole-word margin
     would keep. Deutsch keeps the ordinary readings: its lowercase model cannot give a
     split's nouns their capitals.
-    Shortcuts, learned fixes, contractions, and words you kept still come first. Other
+    Text replacements, contractions and explicit vocabulary still come first. Other
     layouts (Norsk, Deutsch, Italiano, Français, Português, Polski, Română, Русский, Українська, Ελληνικά) keep the dictionary
     engine in their own language, and Srpski (no iOS dictionary) none, never the English
     model, except as bilingual autocorrect's second language (below). The
@@ -592,47 +591,6 @@ transcripts are not collected for personal learning.
     Off, Deutsch keeps the dictionary engine exactly as before: no decoder, no word list for
     the letter odds or model completions, and no model for a bilingual partner. Swipe typing
     stays English and Spanish only.
-  - **Adaptive touch (Settings › Experiments › Adaptive touch):** Off by default
-    (`experiments.adaptiveTouch`). The keyboard learns where you land on each physical
-    letter key, on this device, and Spatial autocorrect's decoder and the strip read your
-    taps with those personal centres (`AdaptiveTouch.swift`). Keycaps, hit rectangles,
-    the next-letter claims and Swipe typing are unchanged, and it never makes an automatic
-    correction the keyboard wouldn't make with it off: space puts in a personal reading
-    only when the centres read without it also clear it by the margin
-    (`AutocorrectEngine.decoderBaselineKeys`, `TypingDecoder.replaces`), else their own
-    decision, and joining two words at the space bar's edge is theirs alone to decide;
-    what only the personal centres read better is offered in the strip. While
-    on, Learn how I type's per-letter offsets stop moving the decoder's centres (they stay
-    that baseline), and its word-level learning carries on.
-    - **What teaches it (`AdaptiveTouchLabels.swift`):** only taps with evidence of the
-      letter meant, and only once the next word shows the word stood: a word left as typed
-      (letters the key under the finger typed, not ones the next-letter odds claimed), a
-      picked suggestion of the same length (at most two letters changed), a word kept over
-      an autocorrection by reverting it from the strip or tapping it, and a letter erased and retyped as a
-      neighbour (the erased tap is labelled with the letter that replaced it). Never an
-      autocorrection left in place (or a word before it revised, or two joined), a swipe, a
-      slide, a strip touch, an accent pick, or a password, code, email, URL, secure or
-      no-autocorrect field. Taps and words wait in
-      memory for at most two words and 30 s, and are dropped when the cursor moves, the
-      host changes the text, the field or the keyboard's size changes.
-    - **What it keeps:** sums per physical key in four rotating bins of 200 labelled taps,
-      for each context (letters, posture, orientation, split, Hex key side, width) and one
-      of two grip profiles: offsets in keycaps (so a new key plane of the same size keeps
-      them), shrunk toward the row and the keyboard, at most 0.3 keycap and 0.05 per
-      update, fixed spread. No letters, words, times or sequences: 23,588 bytes, in a file
-      in the keyboard's own container with Full Access (protected, excluded from backup,
-      never in the App Group or its exports, written in batches off the main thread), in
-      memory only without it. Settings shows that it resets without Full Access, Learning (n of 400 taps) or
-      Active from counts the keyboard reports; Reset touch learning, and Delete what Hex
-      learned, bump a reset generation that drops it from memory and disk (the file is
-      the keyboard's, so it goes the next time the keyboard runs) and that a write
-      queued before can't undo.
-    - **When the decoder uses it:** a profile is used only after 400 labelled taps over
-      three sessions, while it fits your recent taps better than the centres read without
-      it (log-likelihood per tap, each axis, over 32 labels). Once it fits worse (a new
-      grip, another hand), the keyboard goes back to them at once and labels teach the
-      second profile; a grip that comes back gets its profile back. Before the first 400
-      taps nothing is in use, and a new grip just mixes into what is learned.
   - **Offensive words (Settings › Keyboard › Suggest swear words):** like Apple's
     keyboard, the strip and autocorrect never offer slurs, and offer swear words only
     with Suggest swear words on (off by default; App Store rating 4+). The list
@@ -640,8 +598,7 @@ transcripts are not collected for personal learning.
     two-word expression; `*` lines apply to every layout) is LDNOOBW as curated for Hex
     for Android, entry for entry the same as `android/app/src/main/assets/typing/never-suggest.tsv`
     (see Acknowledgements below); change both together. `OffensiveWords` is checked when a
-    suggestion is looked up: `UITextChecker`'s guesses and completions, learned fixes, and
-    Spatial autocorrect's readings (`TypingDecoder.NeverSuggest`, so the models still score
+    suggestion is looked up: `UITextChecker`'s guesses and completions, Spatial autocorrect's readings (`TypingDecoder.NeverSuggest`, so the models still score
     them as words). An expression is blocked only as the pair ("blow job"), never its words
     alone. A word it may not offer, typed in full, is never corrected (as on Android); your own `UILexicon` words
     (Contacts names, text replacements) are always offered.
