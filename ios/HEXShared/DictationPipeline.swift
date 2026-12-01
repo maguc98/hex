@@ -144,7 +144,7 @@ nonisolated struct DictationPipeline: Sendable {
     /// Settings › Dictation › Spoken punctuation (`SpokenPunctuation`), inside the style.
     var spokenPunctuation = false
     /// Experiments › Hinglish: Hindi is written in Latin letters before every other step, so
-    /// learned fixes, vocabulary and the style see the Latin words.
+    /// custom vocabulary and the style see the Latin words.
     var hinglish = false
     /// Experiments › Greeklish: Greek is written in Latin letters there too.
     var greeklish = false
