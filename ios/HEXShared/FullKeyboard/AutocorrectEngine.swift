@@ -488,8 +488,6 @@ final class AutocorrectEngine {
         let lower = token.lowercased()
         // Chat shorthand ("brb") is left alone.
         let allowAuto = !suppressedInSession.contains(lower)
-            
-            && 
             && !Self.shorthandAllowlist.contains(lower)
 
         partner?.beforeInput = beforeInput
