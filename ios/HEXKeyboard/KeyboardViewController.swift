@@ -61,7 +61,7 @@ final class KeyboardViewController: UIInputViewController {
     /// The field the current typing log session is for.
     private var typingLogTraits: TypingLogTraits?
     /// Follows dictations only to annotate opt-in typing-log outcomes.
-    private let logDictationEdits = DictationEditTracker()
+
     private var pendingHostContext: DispatchWorkItem?
     /// Hides the translation note (`showTranslationNote`).
     private var translationNoteWork: DispatchWorkItem?
@@ -155,7 +155,7 @@ final class KeyboardViewController: UIInputViewController {
         didHandOffCurrentField = false
         handOffWaitsForPosture = false
         // The keyboard may come back for another field: settle on where the dictation was last seen.
-        dictationEdits.finish(nil)
+
         mountSurface()
         fullKeyboard?.prepareForField()
         isShown = true
@@ -260,7 +260,7 @@ final class KeyboardViewController: UIInputViewController {
         // A dictation under way finishes without the keyboard, and the next one delivers it.
         liveTyping.keyboardWillHide()
         localDictation.keyboardWillHide()
-        endTypingLogSession(reason: "disappear", settleDictation: editContext)
+        endTypingLogSession(reason: "disappear")
         pollTimer?.invalidate()
         pollTimer = nil
     }
@@ -350,7 +350,6 @@ final class KeyboardViewController: UIInputViewController {
         updateKeyboardTraits()
         followTypingLogField()
         fullKeyboard?.textDidChange()
-        observeDictationEdits(fromKeys: false)
         noteHostTextChange()
         handOffNumericPadIfNeeded()
     }
@@ -383,11 +382,10 @@ final class KeyboardViewController: UIInputViewController {
 
     /// `settleDictation` is the text the last dictation's outcome is judged on (nil: where
     /// it was last seen, for a field the keyboard already left).
-    private func endTypingLogSession(reason: String, settleDictation context: DictationEditTracker.Context?) {
+    private func endTypingLogSession(reason: String) {
         pendingHostContext?.cancel()
         pendingHostContext = nil
         guard let log = typingLog else { return }
-        if logDictationEdits.isTracking { logDictationEdits.finish(context) }
         fullKeyboard?.typingLog = nil
         log.endSession(reason: reason)
         typingLogTraits = nil
@@ -407,7 +405,7 @@ final class KeyboardViewController: UIInputViewController {
         if enabled, typingLog == nil, isShown {
             beginTypingLogSession(trigger: "enabled")
         } else if !enabled, typingLog != nil {
-            endTypingLogSession(reason: "disabled", settleDictation: nil)
+            endTypingLogSession(reason: "disabled")
             typingLog = nil
             _ = TypingLogger.sharedIfEnabled()
         }
@@ -422,7 +420,7 @@ final class KeyboardViewController: UIInputViewController {
             if current.document == nil { typingLogTraits?.document = traits.document }
             return
         }
-        endTypingLogSession(reason: "field_changed", settleDictation: nil)
+        endTypingLogSession(reason: "field_changed")
         beginTypingLogSession(trigger: "field")
     }
 
@@ -492,24 +490,12 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
-    private var editContext: DictationEditTracker.Context {
-        DictationEditTracker.Context(
+    private var currentTypingContext: TypingLogContext {
+        TypingLogContext(
             before: textDocumentProxy.documentContextBeforeInput,
             after: textDocumentProxy.documentContextAfterInput,
             hasText: textDocumentProxy.hasText
         )
-    }
-
-    private func observeDictationEdits(fromKeys: Bool) {
-        guard logDictationEdits.isTracking else { return }
-        let context = editContext
-        if logDictationEdits.isTracking { logDictationEdits.observe(context, fromKeys: fromKeys) }
-    }
-
-    /// A return key labelled Send ends the dictation's edit window: what is there is sent.
-    private func returnKeyWillInsert() {
-        guard textDocumentProxy.returnKeyType == .send else { return }
-        if logDictationEdits.isTracking { logDictationEdits.finish(editContext) }
     }
 
     private func handOffNumericPadIfNeeded() {
@@ -637,9 +623,6 @@ final class KeyboardViewController: UIInputViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(updateBackdrop), name: Self.onScreenDidChange, object: nil)
 
         viewModel.inputViewController = self
-        logDictationEdits.onResult = { [weak self] result in
-            self?.typingLog?.dictationOutcome(result)
-        }
         localDictation.currentDocument = { [weak self] in self?.currentDocument }
         localDictation.liveText = viewModel.liveText
         localDictation.onPhaseChange = { [weak self] in
@@ -741,7 +724,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("src", .string("bar")),
             ])
             self?.textDocumentProxy.insertText(" ")
-            self?.observeDictationEdits(fromKeys: true)
             self?.typingLog?.context("space")
         }
         viewModel.onMoveCursor = { [weak self] offset in
@@ -757,7 +739,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("src", .string("bar")),
             ])
             self?.textDocumentProxy.insertText(text)
-            self?.observeDictationEdits(fromKeys: true)
         }
         viewModel.onEmojiTap = { [weak self] in self?.openBarEmojiPanel() }
         viewModel.onDelete = { [weak self] in
@@ -769,7 +750,6 @@ final class KeyboardViewController: UIInputViewController {
                 ])
             }
             self?.textDocumentProxy.deleteBackward()
-            self?.observeDictationEdits(fromKeys: true)
         }
         viewModel.onReturn = { [weak self] in
             if let self {
@@ -780,9 +760,7 @@ final class KeyboardViewController: UIInputViewController {
                     TypingLogField("src", .string("bar")),
                 ])
             }
-            self?.returnKeyWillInsert()
             self?.textDocumentProxy.insertText("\n")
-            self?.observeDictationEdits(fromKeys: true)
             self?.typingLog?.context("return")
         }
         viewModel.onOpenURL = { [weak self] url in
@@ -847,12 +825,6 @@ final class KeyboardViewController: UIInputViewController {
             keyboard.allowsHaptics = { [weak self] in
                 self?.allowsKeyHaptics ?? false
             }
-            keyboard.onTextEdit = { [weak self] in self?.observeDictationEdits(fromKeys: true) }
-            keyboard.onUndoDictation = { [weak self] in
-                self?.dictationEdits.didUndo()
-                self?.logDictationEdits.didUndo()
-            }
-            keyboard.onReturnKey = { [weak self] in self?.returnKeyWillInsert() }
             fullKeyboard = keyboard
             mounted = keyboard
             applyHeight(keyboard.preferredHeight)
@@ -954,10 +926,6 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
 
-
-        if logDictationEdits.isTracking {
-            logDictationEdits.tick { editContext }
-        }
 
         localDictation.healIfStalled(now: now)
         let localSnapshot = localDictation.snapshot(now: now)
@@ -1109,20 +1077,13 @@ final class KeyboardViewController: UIInputViewController {
         fullKeyboard?.engine.commitHangulComposition()
         fullKeyboard?.applyPendingSelectionDictation()
         // Type as I speak's words come out first: the text goes in where and as it would without them.
-        let context = liveTyping.handOver() ?? editContext
+        let context = liveTyping.handOver() ?? currentTypingContext
         let insertion = TranscriptFormatter.insertionText(
             for: transcript,
             beforeContext: context.before,
             afterContext: context.after,
             isWord: dictationWordCheck()
         )
-        if let log = typingLog, log.isRecording {
-            // A translation can't be compared with what was heard.
-            let logHeard = stages?.translated == nil ? (heard ?? stages?.raw) : nil
-            logDictationEdits.willInsert(heard: logHeard, inserted: insertion, context: context)
-        } else if logDictationEdits.isTracking {
-            logDictationEdits.finish(context)
-        }
         textDocumentProxy.insertText(insertion)
         fullKeyboard?.didInsertDictation(insertion, before: context.before ?? "", after: context.after ?? "")
         typingLog?.dictation(
@@ -1133,7 +1094,6 @@ final class KeyboardViewController: UIInputViewController {
             delivered: transcript,
             inserted: insertion
         )
-        observeDictationEdits(fromKeys: true)
         bridge.lastInsertedResultID = resultID
         showTranslationNote(translationFailure)
     }
@@ -1183,7 +1143,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("src", .string("emoji_\(source)")),
             ])
             self.textDocumentProxy.insertText(text)
-            self.observeDictationEdits(fromKeys: true)
             if let panel, entry < panel.library.entries.count {
                 panel.usage.record(panel.library.entries[entry].emoji)
             }
