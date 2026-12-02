@@ -57,7 +57,7 @@ final class KeyboardLiveTyping {
     /// The dictation's own text is about to go in: the live words come out first, and the field
     /// as it was before them is returned for its spacing. Nil when nothing was typed, or the
     /// field changed (the words stay and the text goes in at the cursor).
-    func handOver() -> DictationEditTracker.Context? {
+    func handOver() -> TypingLogContext? {
         guard let typing = typing ?? resumeLeftover() else { return nil }
         self.typing = nil
         let typed = !typing.typed.isEmpty
@@ -67,7 +67,7 @@ final class KeyboardLiveTyping {
         }
         didEdit()
         let after = target.documentContextAfterInput
-        return DictationEditTracker.Context(
+        return TypingLogContext(
             before: typing.base,
             after: after,
             hasText: !(typing.base ?? "").isEmpty || !(after ?? "").isEmpty
