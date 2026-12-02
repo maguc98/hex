@@ -212,7 +212,7 @@ final class KeyboardLocalDictation {
     }
 
     func markDelivered(resultID: String) {
-        if case .finished(_, let current, _, _, _, _) = phase, current == resultID {
+        if case .finished(_, let current, _, _, _) = phase, current == resultID {
             job = nil
             phase = .idle
         }
