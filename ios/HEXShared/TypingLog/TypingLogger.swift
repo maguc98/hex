@@ -93,7 +93,6 @@ final class TypingLogger {
     private var buffer: [TypingLogEvent] = []
     private var timer: Timer?
     /// The last dictation logged, which an outcome refers to.
-    private var lastDictation: (session: String, seq: Int)?
 
     init(store: TypingLogStore) {
         self.store = store
@@ -405,34 +404,8 @@ final class TypingLogger {
             TypingLogField("text", .string(delivered)),
             TypingLogField("inserted", .string(inserted)),
         ]
-        let seq = emit("dictation", fields)
-        lastDictation = seq.map { (current.id, $0) }
+        emit("dictation", fields)
         context("dictation")
-    }
-
-    /// What became of a dictation (`DictationEditTracker`): it always concerns the latest
-    /// `dictation` line written before it, which `dictation`/`dictationSession` name.
-    func dictationOutcome(_ result: DictationEditResult) {
-        var fields = [
-            TypingLogField("outcome", .string(result.outcome.rawValue)),
-            TypingLogField("words", .int(result.wordCount)),
-            TypingLogField("changed", .int(result.changedWordCount)),
-        ]
-        if let lastDictation {
-            fields.insert(TypingLogField("dictationSession", .string(lastDictation.session)), at: 0)
-            fields.insert(TypingLogField("dictation", .int(lastDictation.seq)), at: 1)
-        }
-        fields.append(TypingLogField("pairs", .array(result.pairs.map { pair in
-            .object([
-                TypingLogField("kind", .string(pair.kind.rawValue)),
-                TypingLogField("heard", .string(pair.heard)),
-                TypingLogField("inserted", .string(pair.inserted)),
-                TypingLogField("meant", .string(pair.meant)),
-                TypingLogField("before", .text(pair.before)),
-                TypingLogField("after", .text(pair.after)),
-            ])
-        })))
-        emit("dictation_outcome", fields)
     }
 
     // MARK: - Lines
