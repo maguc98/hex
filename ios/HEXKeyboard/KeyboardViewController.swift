@@ -593,7 +593,7 @@ final class KeyboardViewController: UIInputViewController {
         launchWork = []
         liveTyping.keyboardWillHide()
         localDictation.keyboardWillHide()
-        endTypingLogSession(reason: "superseded", settleDictation: nil)
+        endTypingLogSession(reason: "superseded")
         pollTimer?.invalidate()
         pollTimer = nil
         tearDownSurface()
