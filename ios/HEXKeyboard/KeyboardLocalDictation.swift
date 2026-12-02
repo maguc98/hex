@@ -23,7 +23,6 @@ final class KeyboardLocalDictation {
             jobID: String,
             resultID: String,
             transcript: String,
-            heard: String?,
             stages: DictationStages?,
             translationFailure: TranslationFailure?
         )
@@ -192,7 +191,7 @@ final class KeyboardLocalDictation {
             )
         case .transcribing(let jobID):
             return KeyboardSnapshot(state: .transcribing, heartbeat: now, expiresAt: now + 60, jobID: jobID)
-        case .finished(let jobID, let resultID, let transcript, let heard, let stages, let translationFailure):
+        case .finished(let jobID, let resultID, let transcript, let stages, let translationFailure):
             return KeyboardSnapshot(
                 state: .ready,
                 heartbeat: now,
@@ -200,7 +199,6 @@ final class KeyboardLocalDictation {
                 jobID: jobID,
                 resultID: resultID,
                 transcript: transcript,
-                heard: heard,
                 stages: stages,
                 translationFailure: translationFailure
             )
@@ -730,9 +728,9 @@ final class KeyboardLocalDictation {
                 KeyboardProbeLog.shared.write("keyboard hidden while transcribing: holding its text for the next keyboard")
                 Self.leaveRecording(of: job)
             }
-        case .finished(_, let resultID, let transcript, let heard, _, _):
+        case .finished(_, let resultID, let transcript, _, _):
             // Shown but not yet inserted: the next keyboard inserts it.
-            Self.hold(resultID: resultID, text: transcript, heard: heard, document: job?.document)
+            Self.hold(resultID: resultID, text: transcript, document: job?.document)
             job = nil
             phase = .idle
         case .idle, .failed:
@@ -778,12 +776,11 @@ final class KeyboardLocalDictation {
     }
 
     private static func hold(
-        resultID: String, text: String, heard: String?, document: UUID?, stoppedAfter: TimeInterval? = nil
+        resultID: String, text: String, document: UUID?, stoppedAfter: TimeInterval? = nil
     ) {
         KeyboardBridge().heldDictation = KeyboardHeldDictation(
             id: resultID,
             text: text,
-            heard: heard,
             document: document,
             finishedAt: Date().timeIntervalSince1970,
             stoppedAfter: stoppedAfter
@@ -857,7 +854,6 @@ final class KeyboardLocalDictation {
                 Self.hold(
                     resultID: resultID,
                     text: steps.formatted,
-                    heard: steps.translated == nil ? steps.heard : nil,
                     document: record.document,
                     stoppedAfter: record.cutShort ? record.seconds : nil
                 )
@@ -938,8 +934,6 @@ final class KeyboardLocalDictation {
                     KeyboardProbeLog.shared.write("pasted as spoken: \(failure.source)->\(failure.target) \(failure.reason.rawValue) \(failure.detail ?? "")")
                 }
                 guard !Task.isCancelled else { return }
-                // A translation cannot be compared with the spoken words for typing corrections,
-                // but the spoken sentence, translation and original audio are still a useful study sample.
                 let resultID = UUID().uuidString
                 guard let self, !(job?.interrupted ?? false) else {
                     // The keyboard hid before it finished, or is gone: the next one delivers it.
@@ -977,7 +971,6 @@ final class KeyboardLocalDictation {
                     jobID: jobID,
                     resultID: resultID,
                     transcript: text,
-                    heard: learnable,
                     stages: stages,
                     translationFailure: steps.translationFailure
                 )
