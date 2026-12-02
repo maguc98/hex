@@ -409,38 +409,6 @@
         }
       }
     },
-    "%lld taps, %lld typing fixes and %lld dictations learned": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$lld taps, %2$lld typing fixes and %3$lld dictations learned"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已学习 %1$lld 次轻点、%2$lld 处打字修正和 %3$lld 次听写"
-          }
-        }
-      }
-    },
-    "%lld taps, %lld typing fixes and 1 dictation learned": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$lld taps, %2$lld typing fixes and 1 dictation learned"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已学习 %1$lld 次轻点、%2$lld 处打字修正和 1 次听写"
-          }
-        }
-      }
-    },
     "%lld×": {
       "shouldTranslate": false
     },
@@ -998,26 +966,6 @@
         }
       }
     },
-    "Delete what Hex learned": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除 Hex 学到的内容"
-          }
-        }
-      }
-    },
-    "Delete what Hex learned?": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除 Hex 学到的内容？"
-          }
-        }
-      }
-    },
     "Delete swiped words letter by letter": {
       "localizations": {
         "zh-Hans": {
@@ -1074,16 +1022,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "听写栏"
-          }
-        }
-      }
-    },
-    "Dictation fixes Hex learned": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hex 学到的听写修正"
           }
         }
       }
@@ -1254,16 +1192,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "失败"
-          }
-        }
-      }
-    },
-    "Nothing learned yet": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有学到内容"
           }
         }
       }
@@ -1747,26 +1675,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "键盘  ›  Hex Keyboard  ›  允许完全访问"
-          }
-        }
-      }
-    },
-    "Learn how I type": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "学习我的打字习惯"
-          }
-        }
-      }
-    },
-    "Learns on this iPhone from your taps and the words you fix in Hex": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在这台 iPhone 上从你的轻点和你在 Hex 中修正的词中学习"
           }
         }
       }
@@ -3393,26 +3301,6 @@
         }
       }
     },
-    "Adaptive touch": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自适应触控"
-          }
-        }
-      }
-    },
-    "Learns on this iPhone where you tap each key. Stores no text.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在这台 iPhone 上学习你轻点每个按键的位置。不存储文字。"
-          }
-        }
-      }
-    },
     "Without Full Access, resets when the keyboard closes": {
       "localizations": {
         "zh-Hans": {
@@ -3423,42 +3311,12 @@
         }
       }
     },
-    "Learning: %lld of %lld taps": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在学习：已有 %1$lld/%2$lld 次轻点"
-          }
-        }
-      }
-    },
     "Active, using your own key centers": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "已生效，使用你自己的按键中心"
-          }
-        }
-      }
-    },
-    "Reset touch learning": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重置触控学习"
-          }
-        }
-      }
-    },
-    "Reset touch learning?": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要重置触控学习吗？"
           }
         }
       }
@@ -3549,26 +3407,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "重音字母和自动改正仍跟随该语言。"
-          }
-        }
-      }
-    },
-    "Learn each language separately": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分别学习每种语言"
-          }
-        }
-      }
-    },
-    "Learned words and fixes stay with their language": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "学到的词语和修正按语言分开保存"
           }
         }
       }
