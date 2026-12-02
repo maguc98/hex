@@ -501,31 +501,36 @@ struct KeyboardBridge {
     init(defaults: UserDefaults? = UserDefaults(suiteName: Self.appGroup)) {
         self.defaults = defaults
         // Remove preferences and local files left by the now-deleted personal-learning,
-        // adaptive-touch and noise-reduction features. This is one-time and stays on-device.
-        if let defaults, defaults.integer(forKey: Self.removedFeaturesCleanupVersion) < 1 {
-            let removedExactKeys: Set<String> = [
-                "experiments.typingJournal",
-                "experiments.learnPerLanguage",
-                "experiments.adaptiveTouch",
-                "settings.noiseReductionEnabled",
-                "settings.appVoiceProcessingEnabled",
-                "keyboard.nativeStereoChannelAvailable",
-                "keyboard.nativeStereoReferenceLevelDB",
-                "keyboard.snapshot",
-                "keyboard.heldDictation",
-                "speechLearning.pending.v1",
-                "speechLearning.samples.v1",
-                "adaptiveTouch.summary.taps",
-                "typingJournal.disabledDictationFixes",
-                "typingJournal.erasedAt",
-            ]
-            for key in defaults.dictionaryRepresentation().keys {
-                if removedExactKeys.contains(key)
-                    || key.hasPrefix("keyboard.learnedWords")
-                    || key.hasPrefix("typingJournal.")
-                    || key.hasPrefix("adaptiveTouch.")
-                    || key.hasPrefix("speechLearning.") {
-                    defaults.removeObject(forKey: key)
+        // adaptive-touch and noise-reduction features. This is a one-time on-device migration.
+        // Use standard defaults as the marker when Full Access/App Group is unavailable, so
+        // app-local fallback files are still removed in that configuration.
+        let cleanupDefaults = defaults ?? UserDefaults.standard
+        if cleanupDefaults.integer(forKey: Self.removedFeaturesCleanupVersion) < 2 {
+            if let defaults {
+                let removedExactKeys: Set<String> = [
+                    "experiments.typingJournal",
+                    "experiments.learnPerLanguage",
+                    "experiments.adaptiveTouch",
+                    "settings.noiseReductionEnabled",
+                    "settings.appVoiceProcessingEnabled",
+                    "keyboard.nativeStereoChannelAvailable",
+                    "keyboard.nativeStereoReferenceLevelDB",
+                    "keyboard.snapshot",
+                    "keyboard.heldDictation",
+                    "speechLearning.pending.v1",
+                    "speechLearning.samples.v1",
+                    "adaptiveTouch.summary.taps",
+                    "typingJournal.disabledDictationFixes",
+                    "typingJournal.erasedAt",
+                ]
+                for key in defaults.dictionaryRepresentation().keys {
+                    if removedExactKeys.contains(key)
+                        || key.hasPrefix("keyboard.learnedWords")
+                        || key.hasPrefix("typingJournal.")
+                        || key.hasPrefix("adaptiveTouch.")
+                        || key.hasPrefix("speechLearning.") {
+                        defaults.removeObject(forKey: key)
+                    }
                 }
             }
 
@@ -541,7 +546,7 @@ struct KeyboardBridge {
             if let documents = manager.urls(for: .documentDirectory, in: .userDomainMask).first {
                 try? manager.removeItem(at: documents.appendingPathComponent("HEXSpeechLearning-local", isDirectory: true))
             }
-            defaults.set(1, forKey: Self.removedFeaturesCleanupVersion)
+            cleanupDefaults.set(2, forKey: Self.removedFeaturesCleanupVersion)
         }
 
         // Remove the API key left by older Qwen3-ASR builds; the engine and setting are gone.
