@@ -191,9 +191,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
     let resultExpiresAt: TimeInterval?
     let transcript: String?
     let message: String?
-    /// The raw transcript behind `transcript`, before cleanup and formatting. Present only
-    /// when the user has explicitly enabled typing logs, for that diagnostic record.
-    let heard: String?
     /// Record typing logs: what each step of the dictation made of it, sent only while
     /// that experiment is on.
     let stages: DictationStages?
@@ -216,7 +213,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
         resultExpiresAt: TimeInterval? = nil,
         transcript: String? = nil,
         message: String? = nil,
-        heard: String? = nil,
         stages: DictationStages? = nil,
         translationFailure: TranslationFailure? = nil,
         messageAt: TimeInterval? = nil
@@ -232,7 +228,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
         self.resultExpiresAt = resultExpiresAt
         self.transcript = transcript
         self.message = message
-        self.heard = heard
         self.stages = stages
         self.translationFailure = translationFailure
         self.messageAt = messageAt
@@ -306,7 +301,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
             resultExpiresAt: resultExpiresAt,
             transcript: transcript,
             message: message,
-            heard: heard,
             stages: stages,
             translationFailure: translationFailure,
             messageAt: messageAt
@@ -343,7 +337,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
             resultID: resultID,
             resultExpiresAt: resultExpiresAt,
             transcript: transcript,
-            heard: heard,
             stages: stages,
             translationFailure: translationFailure
         )
@@ -365,8 +358,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
 nonisolated struct KeyboardHeldDictation: Codable, Equatable, Sendable {
     let id: String
     let text: String
-    /// Raw transcript retained only for the user's explicitly enabled typing-log record.
-    let heard: String?
     /// The field it was started in (`UITextDocumentProxy.documentIdentifier`), when UIKit named it.
     let document: UUID?
     let finishedAt: TimeInterval
