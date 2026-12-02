@@ -403,7 +403,6 @@ final class KeyboardBridgeTests: XCTestCase {
         let held = KeyboardHeldDictation(
             id: "held",
             text: "Meet at ten.",
-            heard: "meet at ten",
             document: field,
             finishedAt: 1_000
         )
