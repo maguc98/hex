@@ -26,12 +26,6 @@ final class FullKeyboardView: UIView {
     var allowsHaptics: () -> Bool = { false }
     /// Draws a stand-in backdrop where there is no system keyboard behind the view.
     var drawsBackdrop = false { didSet { applyAppearance() } }
-    /// The keys typed, deleted, or pasted something (Learn how I type follows dictations).
-    var onTextEdit: (() -> Void)?
-    /// Undo dictation took the last dictation back.
-    var onUndoDictation: (() -> Void)?
-    /// The return key is about to type its line break.
-    var onReturnKey: (() -> Void)?
 
     let stripView = KeyboardStripView()
     /// The strip's two-thumb selection: the range, then its actions (Settings › Experiments).
@@ -254,11 +248,9 @@ final class FullKeyboardView: UIView {
             self.hideAllowPasteHint()
             self.refreshReturnKey()
             self.refreshStrip()
-            self.onTextEdit?()
         }
         engine.onReturn = { [weak self] in
             guard self?.routedTarget.isSearching == false else { return }
-            self?.onReturnKey?()
         }
         engine.onEmojiKey = { [weak self] in self?.emojiKeyTapped() }
         engine.onDismissKey = { [weak self] in self?.hostController?.dismissKeyboard() }
@@ -614,7 +606,7 @@ final class FullKeyboardView: UIView {
     /// Settings › Keyboard › Spatial autocorrect (on by default): maps the layout language's
     /// bundled model when the keyboard opens (English, Spanish, and German while its experiment
     /// in Settings › Experiments is on; others keep `UITextChecker`), and moves the keys'
-    /// centres to where Learn how I type saw you tap. The same word list lets the likely next
+    /// centres from the bundled language model. The same word list lets the likely next
     /// letter claim a few points of its neighbour's touch target whether or not Spatial
     /// autocorrect is on (`FullKeyboardEngine.letterOdds`; only while autocorrecting).
     private func syncSpatialAutocorrect() {
@@ -1410,7 +1402,6 @@ final class FullKeyboardView: UIView {
                 engine.target.deleteBackward()
             }
             if plan.back != 0 { engine.target.adjustTextPosition(byCharacterOffset: plan.back) }
-            onUndoDictation?()
         } else {
             typingLog?.ui("undo_dictation", [TypingLogField("applied", .bool(false))])
         }
