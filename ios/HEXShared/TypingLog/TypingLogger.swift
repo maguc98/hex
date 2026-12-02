@@ -92,8 +92,6 @@ final class TypingLogger {
     private var session: Session?
     private var buffer: [TypingLogEvent] = []
     private var timer: Timer?
-    /// The last dictation logged, which an outcome refers to.
-
     init(store: TypingLogStore) {
         self.store = store
     }
