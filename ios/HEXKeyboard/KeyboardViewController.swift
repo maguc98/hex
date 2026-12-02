@@ -997,7 +997,6 @@ final class KeyboardViewController: UIInputViewController {
         insertDictation(
             transcript,
             resultID: resultID,
-            heard: snap.heard,
             stages: snap.stages,
             translationFailure: snap.translationFailure,
             source: source
@@ -1012,14 +1011,13 @@ final class KeyboardViewController: UIInputViewController {
         guard let held = bridge.heldDictation, bridge.lastInsertedResultID != held.id,
               held.delivery(in: currentDocument, at: now) == .insert else { return false }
         bridge.heldDictation = nil
-        insertDictation(held.text, resultID: held.id, heard: held.heard, stages: nil, source: "keyboard")
+        insertDictation(held.text, resultID: held.id, stages: nil, source: "keyboard")
         return true
     }
 
     private struct OfferedDictation {
         let id: String
         let text: String
-        let heard: String?
         let held: Bool
     }
 
@@ -1036,7 +1034,7 @@ final class KeyboardViewController: UIInputViewController {
                 bridge.heldDictation = nil
             } else {
                 switch held.delivery(in: currentDocument, at: now) {
-                case .offer: offer = OfferedDictation(id: held.id, text: held.text, heard: held.heard, held: true)
+                case .offer: offer = OfferedDictation(id: held.id, text: held.text, held: true)
                 case .expired: bridge.heldDictation = nil
                 case .insert: break
                 }
@@ -1044,7 +1042,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         if offer == nil, !app.hasDeliverableResult(at: now), app.hasOfferableResult(at: now),
            let id = app.resultID, let text = app.transcript, bridge.lastInsertedResultID != id {
-            offer = OfferedDictation(id: id, text: text, heard: app.heard, held: false)
+            offer = OfferedDictation(id: id, text: text, held: false)
         }
         if offer?.id != offeredDictation?.id {
             viewModel.showStoppedNote(offer?.held == true ? bridge.heldDictation?.stoppedAfter : nil)
@@ -1058,7 +1056,7 @@ final class KeyboardViewController: UIInputViewController {
     private func pasteOfferedDictation() {
         guard let offer = offeredDictation else { return }
         if offer.held { bridge.heldDictation = nil }
-        insertDictation(offer.text, resultID: offer.id, heard: offer.heard, stages: nil, source: offer.held ? "keyboard" : "app")
+        insertDictation(offer.text, resultID: offer.id, stages: nil, source: offer.held ? "keyboard" : "app")
         offeredDictation = nil
         viewModel.offeredDictation = nil
         viewModel.showStoppedNote(nil)
@@ -1067,7 +1065,6 @@ final class KeyboardViewController: UIInputViewController {
     private func insertDictation(
         _ transcript: String,
         resultID: String,
-        heard: String?,
         stages: DictationStages?,
         translationFailure: TranslationFailure? = nil,
         source: String
