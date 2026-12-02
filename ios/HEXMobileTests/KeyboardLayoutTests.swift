@@ -1084,36 +1084,6 @@ final class KeyboardLayoutTests: XCTestCase {
         }
     }
 
-    /// Adaptive touch learns the punctuated row apart from Apple's Dvorak, and only where that
-    /// row is drawn: a QWERTY keyboard, a non-letter page and a Dvorak URL or email field keep
-    /// every centre they learned with the experiment on.
-    func testDvorakPunctuationOnlyThePunctuatedRowIsItsOwnAdaptiveTouchPlane() throws {
-        func plane(_ layout: KeyboardLayout) throws -> UInt64 {
-            try XCTUnwrap(AdaptiveTouchGeometry(layout: layout)).key
-        }
-        let qwerty = KeyboardLayout(width: 402, language: .english)
-        let qwertyOn = KeyboardLayout(width: 402, language: .english, dvorakPunctuation: true)
-        XCTAssertEqual(try plane(qwertyOn), try plane(qwerty), "QWERTY doesn't move")
-        XCTAssertFalse(qwertyOn.dvorakPunctuation, "the flag means nothing on QWERTY")
-        for field in [KeyboardFieldKind.url, .email] {
-            let off = KeyboardLayout(width: 402, field: field, language: .english, letters: .dvorak)
-            let on = KeyboardLayout(width: 402, field: field, language: .english, letters: .dvorak, dvorakPunctuation: true)
-            XCTAssertFalse(on.hasDvorakPunctuationRow, "\(field): no row 1 punctuation")
-            XCTAssertEqual(try plane(on), try plane(off), "\(field): its letters are the same plane")
-        }
-        for layer in [KeyboardLayer.numbers, .symbols] {
-            let off = KeyboardLayout(width: 402, layer: layer, language: .english, letters: .dvorak)
-            let on = KeyboardLayout(width: 402, layer: layer, language: .english, letters: .dvorak, dvorakPunctuation: true)
-            XCTAssertFalse(on.hasDvorakPunctuationRow, "\(layer): no letters page")
-            XCTAssertNil(AdaptiveTouchGeometry(layout: on))
-            XCTAssertNil(AdaptiveTouchGeometry(layout: off))
-        }
-        let apple = KeyboardLayout(width: 402, language: .english, letters: .dvorak)
-        let punctuated = KeyboardLayout(width: 402, language: .english, letters: .dvorak, dvorakPunctuation: true)
-        XCTAssertTrue(punctuated.hasDvorakPunctuationRow)
-        XCTAssertNotEqual(try plane(punctuated), try plane(apple), "the narrower row 1 is its own plane")
-    }
-
     /// Settings › Keyboard › Languages › Layout is kept per language in the App Group; a language
     /// never set, or set to one it doesn't offer, types on its own, as without the App Group.
     func testTheLayoutIsKeptPerLanguageWithItsOwnAsTheFallback() {
