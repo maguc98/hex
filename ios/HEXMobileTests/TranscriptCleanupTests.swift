@@ -1207,7 +1207,7 @@ final class HinglishRomanizerTests: XCTestCase {
         var stages = await pipeline.run(heard)
         XCTAssertEqual(stub.inputs, [heard])
         XCTAssertEqual(stages.formatted, "My phone isn't charging.")
-        XCTAssertEqual(stages.heard, "mera phone charge nahi ho raha", "learning still compares Latin words")
+        XCTAssertEqual(stages.heard, "mera phone charge nahi ho raha", "romanized output is used by the pipeline")
 
         stub.status = .supported
         stages = await pipeline.run(heard)

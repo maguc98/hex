@@ -82,21 +82,6 @@ final class KeyboardViewModel: ObservableObject {
     /// the keyboard came back in another field): the full keyboard's strip and the dictation
     /// bar's top row offer Paste dictation, which calls `onPasteDictation`.
     @Published var offeredDictation: String?
-    /// The most recently inserted voice result that still has a staged local audio sample.
-    @Published private(set) var speechLearningResultID: String?
-    @Published private(set) var didLearnSpeechSample = false
-    @Published private(set) var speechLearningSaveFailed = false
-    private(set) var speechLearningText: String?
-    private(set) var speechLearningHeard: String?
-    private(set) var speechLearningLanguage: String?
-    private(set) var speechLearningTranslation: String?
-    private(set) var speechLearningTranslationLanguage: String?
-    private(set) var speechLearningDuration: TimeInterval = 0
-
-    var canLearnSpeechSample: Bool {
-        hasFullAccess && (stagePhase == .idle || stagePhase == .failed) && speechLearningResultID != nil
-    }
-
     /// Duration shown beside Paste dictation when the keyboard closed during recording.
     @Published private(set) var offeredDictationStoppedAfter: TimeInterval?
     private var stoppedNoteWork: Task<Void, Never>?
@@ -115,52 +100,6 @@ final class KeyboardViewModel: ObservableObject {
             try? await Task.sleep(for: Self.stoppedNoteDuration)
             guard !Task.isCancelled else { return }
             self?.offeredDictationStoppedAfter = nil
-        }
-    }
-
-    func offerSpeechLearning(
-        resultID: String?,
-        text: String? = nil,
-        heard: String? = nil,
-        language: String? = nil,
-        translatedText: String? = nil,
-        translatedLanguage: String? = nil,
-        duration: TimeInterval = 0
-    ) {
-        if speechLearningResultID == resultID {
-            if let text { speechLearningText = text }
-            if let heard { speechLearningHeard = heard }
-            if let language { speechLearningLanguage = language }
-            if let translatedText { speechLearningTranslation = translatedText }
-            if let translatedLanguage { speechLearningTranslationLanguage = translatedLanguage }
-            if duration > 0 { speechLearningDuration = duration }
-            return
-        }
-        withAnimation(HexMotion.stageAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
-            speechLearningResultID = resultID
-            didLearnSpeechSample = false
-            speechLearningSaveFailed = false
-            speechLearningText = resultID == nil ? nil : text
-            speechLearningHeard = resultID == nil ? nil : heard
-            speechLearningLanguage = resultID == nil ? nil : language
-            speechLearningTranslation = resultID == nil ? nil : translatedText
-            speechLearningTranslationLanguage = resultID == nil ? nil : translatedLanguage
-            speechLearningDuration = resultID == nil ? 0 : max(0, duration)
-        }
-    }
-
-    func markSpeechSampleLearned() {
-        guard speechLearningResultID != nil else { return }
-        withAnimation(.easeOut(duration: 0.18)) {
-            didLearnSpeechSample = true
-            speechLearningSaveFailed = false
-        }
-    }
-
-    func markSpeechSampleSaveFailed() {
-        guard speechLearningResultID != nil else { return }
-        withAnimation(.easeOut(duration: 0.18)) {
-            speechLearningSaveFailed = true
         }
     }
 
@@ -205,7 +144,6 @@ final class KeyboardViewModel: ObservableObject {
     var onReturn: (() -> Void)?
     var onOpenURL: ((URL) -> Void)?
     var onPasteDictation: (() -> Void)?
-    var onLearnSpeechSample: (() -> Void)?
     /// The dictation bar's light haptic for each press; the keyboard allows it with Full
     /// Access and Experiments › Haptics, as the full keyboard's keys.
     var onKeyFeedback: (() -> Void)?

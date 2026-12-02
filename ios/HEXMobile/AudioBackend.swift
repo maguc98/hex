@@ -1,5 +1,6 @@
 import AVFAudio
 import Foundation
+import os
 
 nonisolated enum AudioSystemEvent: Equatable, Sendable {
     case interruptionBegan
@@ -17,9 +18,13 @@ protocol ActiveAudioCapture: AnyObject {
     func normalizedPowerLevel() -> Float
     func averagePowerDB() -> Float
     func stop()
+    /// Finishes any capture-format conversion before transcription reads the file.
+    func finalizeCapture() async
 }
 
 extension ActiveAudioCapture {
+    func finalizeCapture() async {}
+
     func averagePowerDB() -> Float {
         DotScopeSimulation.loudness(fromNormalized: normalizedPowerLevel())
     }
@@ -118,6 +123,20 @@ private final class RecorderCaptureAdapter: NSObject, ActiveAudioCapture, AVAudi
         // The controller drops this capture next; its queue may still be calling back.
         RetiredRecorders.shared.hold(recorder)
     }
+
+    func finalizeCapture() async {
+        guard KeyboardWhisperSettings().isEnabled else { return }
+        let captureURL = url
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try WhisperAudioProcessor.amplifyFile(at: captureURL)
+            }.value
+        } catch {
+            Self.log.error("Whisper gain processing failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private static let log = Logger(subsystem: "anomaly.hex.mobile", category: "AudioCapture")
 
     nonisolated func audioRecorderDidFinishRecording(
         _ recorder: AVAudioRecorder,
@@ -221,7 +240,7 @@ final class SystemAudioManager: AudioManaging {
         stopKeepalive()
         try configureAudioSession(recordingFrom: microphone)
 
-        let settings: [String: Any] = [
+        let recorderSettings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: 16_000,
             AVNumberOfChannelsKey: 1,
@@ -229,19 +248,22 @@ final class SystemAudioManager: AudioManaging {
             AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsFloatKey: false,
         ]
-        let recorder = try AVAudioRecorder(url: url, settings: settings)
+        let recorder = try AVAudioRecorder(url: url, settings: recorderSettings)
+
         recorder.isMeteringEnabled = true
         recorder.prepareToRecord()
         guard recorder.record(forDuration: maxDuration) else {
-            // The microphone didn't start (none in the simulator, or one another app holds).
             // The recorder's queue made it this far and is still winding down: freeing the
-            // recorder here crashed Hex on the queue's thread.
+            // recorder in that window can crash in AudioRecorderAQInputCallback.
             recorder.stop()
             RetiredRecorders.shared.hold(recorder)
             throw CocoaError(.fileWriteUnknown)
         }
 
-        return RecorderCaptureAdapter(url: url, recorder: recorder) { [weak self] finishedURL, ok in
+        return RecorderCaptureAdapter(
+            url: url,
+            recorder: recorder
+        ) { [weak self] finishedURL, ok in
             self?.onUnexpectedCaptureEnd?(finishedURL, ok)
         }
     }
@@ -264,17 +286,18 @@ final class SystemAudioManager: AudioManaging {
     /// at its end. The hardware keeps its own rate: the recorder writes 16 kHz itself, and the
     /// keepalive taps whatever format the hardware reports.
     func configureAudioSession(recordingFrom choice: MicrophoneChoice?) throws {
-        let noiseReduction = choice != nil && KeyboardBridge().noiseReductionEnabled
+        let inputs = session.microphones
+        let input = choice.map { MicrophoneRoute.capture($0, from: inputs) } ?? MicrophoneRoute.keepalive(from: inputs)
         try session.setCategory(
             .playAndRecord,
-            mode: noiseReduction ? .voiceChat : .measurement,
+            mode: .measurement,
             options: MicrophoneRoute.categoryOptions(allowingBluetooth: choice?.allowsBluetooth ?? false)
         )
         try session.setActive(true, options: [])
-        let inputs = session.microphones
-        let input = choice.map { MicrophoneRoute.capture($0, from: inputs) } ?? MicrophoneRoute.keepalive(from: inputs)
         try? session.prefer(input)
     }
+
+    private static let log = Logger(subsystem: "anomaly.hex.mobile", category: "NativeAudio")
 
     nonisolated private static func discardSamples(
         _ buffer: AVAudioPCMBuffer,

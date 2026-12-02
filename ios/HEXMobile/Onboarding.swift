@@ -467,7 +467,9 @@ private struct OnboardingPermissionsPage: View {
     @State private var showsKeyboardFallback = false
 
     private var microphoneDone: Bool { monitor.microphone == .granted }
-    private var keyboardDone: Bool { monitor.keyboardAdded == true }
+    private var keyboardDone: Bool {
+        OnboardingPermissionsPresentation.keyboardRowDone(fullAccess: monitor.fullAccess)
+    }
 
     /// Before iOS's microphone prompt, Hex's own buttons say Continue or Open Settings, never
     /// Allow (App Review 5.1.1(iv)).
@@ -550,7 +552,9 @@ private struct OnboardingPermissionsPage: View {
             OnboardingPrivacyLine()
                 .padding(.bottom, 14)
                 .onboardingStagger(4)
-            OnboardingPrimaryButton(title: "Continue", enabled: monitor.keyboardAdded != false, action: continueTapped)
+            // Do not trap onboarding when Apple's keyboard-list preference is stale or unavailable.
+            // The practice page brings up Hex Keyboard and verifies Full Access from its live report.
+            OnboardingPrimaryButton(title: "Continue", action: continueTapped)
                 .padding(.bottom, 12)
                 .onboardingStagger(5)
         }

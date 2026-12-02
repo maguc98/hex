@@ -18,7 +18,7 @@ final class TwoThumbSelectionTests: XCTestCase {
         defaults = UserDefaults(suiteName: suiteName)!
         target = FixtureTextTarget()
         target.autocapitalizationType = UITextAutocapitalizationType.none
-        let ac = AutocorrectEngine(learnedWords: LearnedWordsStore(defaults: defaults))
+        let ac = AutocorrectEngine()
         engine = FullKeyboardEngine(target: target, autocorrect: ac)
         engine.width = 393
         engine.clock = { [unowned self] in self.now }
@@ -540,7 +540,7 @@ final class TwoThumbSelectionUTF16Tests: XCTestCase {
         suiteName = "TwoThumbSelectionUTF16Tests-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)!
         target = UTF16TextTarget(text: "a👍🏽bc")
-        engine = FullKeyboardEngine(target: target, autocorrect: AutocorrectEngine(learnedWords: LearnedWordsStore(defaults: defaults)))
+        engine = FullKeyboardEngine(target: target, autocorrect: AutocorrectEngine())
         engine.width = 393
         engine.clock = { [unowned self] in self.now }
         engine.configureForField()
@@ -626,7 +626,7 @@ final class TwoThumbSelectionUTF16Tests: XCTestCase {
     }
 
     private func typewriterEngine(_ target: KeyboardTextTarget) -> FullKeyboardEngine {
-        let engine = FullKeyboardEngine(target: target, autocorrect: AutocorrectEngine(learnedWords: LearnedWordsStore(defaults: defaults)))
+        let engine = FullKeyboardEngine(target: target, autocorrect: AutocorrectEngine())
         engine.width = 393
         engine.configureForField()
         return engine

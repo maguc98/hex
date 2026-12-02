@@ -519,7 +519,6 @@ struct KeyboardSurfaceView: View {
     /// The space bar slides the cursor: the keys' glyphs blank out, as on the full keyboard.
     @State private var isTrackpadActive = false
     @State private var whisperModeEnabled = false
-    @State private var noiseReductionEnabled = false
     @State private var waveformPalette = LiveWaveformPalette(idle: nil, recording: nil, processing: nil)
 
     /// One RGB mapping feeds the resting Canvas and the active Metal scope.
@@ -592,7 +591,6 @@ struct KeyboardSurfaceView: View {
         }
         .onAppear {
             whisperModeEnabled = KeyboardWhisperSettings().isEnabled
-            noiseReductionEnabled = KeyboardBridge().noiseReductionEnabled
             LiveWaveformColorSettings.observeChanges()
             reloadWaveformColors()
         }
@@ -601,9 +599,6 @@ struct KeyboardSurfaceView: View {
         }
         .onChange(of: whisperModeEnabled) { _, enabled in
             KeyboardWhisperSettings().isEnabled = enabled
-        }
-        .onChange(of: noiseReductionEnabled) { _, enabled in
-            KeyboardBridge().noiseReductionEnabled = enabled
         }
         .padding(.top, 4)
         .padding(.bottom, 6)
@@ -677,9 +672,7 @@ struct KeyboardSurfaceView: View {
                 Spacer(minLength: 4)
             }
 
-            // Keep language switch (Chinese) and style/精修 visible during recording.
             if model.showsLanguageSwitch || model.showsTranslationSwitch, model.translationNote == nil {
-                noiseReductionTrigger(palette: p)
                 languageTrigger(palette: p)
             }
 
@@ -878,31 +871,6 @@ struct KeyboardSurfaceView: View {
         // the switch shows (it needs Full Access).
         .layoutPriority(1)
         .accessibilityLabel("Dictation language: \(label)")
-    }
-
-    private func noiseReductionTrigger(palette p: KeyboardChromePalette) -> some View {
-        Button {
-            model.onKeyFeedback?()
-            noiseReductionEnabled.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: noiseReductionEnabled ? "waveform.badge.mic" : "waveform")
-                    .font(.system(size: 12, weight: .medium))
-                Text("降噪")
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(noiseReductionEnabled ? Color.blue : p.textMuted)
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(noiseReductionEnabled ? p.chipActiveFill : Color.clear, in: Capsule())
-        }
-        .buttonStyle(TopBarTriggerButtonStyle(palette: p))
-        .fixedSize(horizontal: true, vertical: false)
-        .layoutPriority(2)
-        .accessibilityLabel("Noise reduction")
-        .accessibilityValue(noiseReductionEnabled ? "On" : "Off")
     }
 
     private func languageTrayBar(palette p: KeyboardChromePalette) -> some View {
@@ -1157,8 +1125,6 @@ struct KeyboardSurfaceView: View {
         let showCancelControl = showStarting || showRecordingControls
         let showIdleTrigger = model.stagePhase == .idle || model.stagePhase == .failed
         let spec = idleTriggerSpec
-        let learned = model.didLearnSpeechSample
-        let saveFailed = model.speechLearningSaveFailed
 
         let leadInset: Float = showCancelControl
             ? Float(Self.wellInset + Self.cancelWidth + 6)
@@ -1363,7 +1329,7 @@ struct KeyboardSurfaceView: View {
         if !model.hasFullAccess {
             model.onOpenURL?(KeyboardLaunchRequest.setup.url)
         } else if whisperModeEnabled, let local = model.onLocalDictateTap {
-            // Whisper mode stays on the keyboard's locally processed audio path.
+            // Whisper-only mode keeps its low-volume, keyboard-local processing path.
             local()
         } else if model.stagePhase == .failed {
             if let local = model.onLocalDictateTap {
@@ -1433,26 +1399,6 @@ struct KeyboardSurfaceView: View {
             .buttonStyle(KeyboardKeyButtonStyle(palette: p))
             .accessibilityLabel("Whisper mode")
             .accessibilityValue(whisperModeEnabled ? "On" : "Off")
-
-            Button {
-                model.onKeyFeedback?()
-                model.onOpenURL?(KeyboardLaunchRequest.learning.url)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "book.closed.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("学习")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundStyle(p.textBase)
-                .opacity(glyphOpacity)
-                .frame(width: 52, height: 42)
-                .background(p.keyFill, in: RoundedRectangle(cornerRadius: HexTheme.controlRadius, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: HexTheme.controlRadius, style: .continuous))
-            }
-            .buttonStyle(KeyboardKeyButtonStyle(palette: p))
-            .accessibilityLabel("学习")
-            .accessibilityHint("打开 Hex 学习页面，输入句子并录制学习语音")
 
             TrackpadSpaceKey(
                 palette: p,

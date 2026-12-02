@@ -51,11 +51,6 @@ final class FullKeyboardEngine {
     /// Where each letter of the word being typed was tapped (nil for one that came another
     /// way, such as an accent), for Spatial autocorrect.
     var tokenTaps: [CGPoint?] = []
-    /// Spatial autocorrect: where you tend to tap each letter, from its centre (Learn how I type).
-    var tapOffsets: [Character: CGVector] = [:] {
-        didSet { if tapOffsets != oldValue { syncDecoderKeys() } }
-    }
-
     /// The layout language's word list, which lets the likelier of two neighbouring letters
     /// claim a few points of the other's touch target, as Apple's keyboard does ("th" then a
     /// tap on the e/d border types e). Used only while autocorrect is on in a text field
@@ -88,37 +83,9 @@ final class FullKeyboardEngine {
 
     let target: KeyboardTextTarget
     let autocorrect: AutocorrectEngine
-    /// Learn how I type (Experiments); nil while off.
-    var journal: TypingJournal? {
-        didSet { syncLearning() }
-    }
-
-    private var learning: TypingJournal? {
-        guard let journal, TypingJournal.allows(field: field, target: target) else { return nil }
-        return journal
-    }
     /// Record typing logs (Experiments); nil while it is off, in fields it skips, and in the
     /// app's fixtures. Every call through it is skipped (arguments too) while nil.
     var typingLog: TypingLogger?
-    /// Adaptive touch (Experiments): personal key centres for Spatial autocorrect, in place of
-    /// `tapOffsets`, learned from taps with evidence of what you meant. Nil while off.
-    var adaptiveTouch: AdaptiveTouch? {
-        didSet {
-            guard adaptiveTouch !== oldValue else { return }
-            adaptiveTouch?.onChange = { [weak self] in self?.syncDecoderKeys() }
-            adaptiveTouch?.clock = { [weak self] in self?.clock() ?? CACurrentMediaTime() }
-            adaptiveTouch?.forget()
-            syncAdaptiveField()
-            syncDecoderKeys()
-        }
-    }
-
-    /// Adaptive touch where this field lets it learn (plain text that allows autocorrect).
-    private var adaptiveLearning: AdaptiveTouch?
-
-    private func syncAdaptiveField() {
-        adaptiveLearning = adaptiveTouch.flatMap { AdaptiveTouch.allows(field: field, target: target) ? $0 : nil }
-    }
     var width: CGFloat = 375 { didSet { if width != oldValue { rebuildLayout() } } }
     var orientation: KeyboardOrientation = .portrait { didSet { if orientation != oldValue { rebuildLayout() } } }
     var showsGlobe = false { didSet { if showsGlobe != oldValue { rebuildLayout() } } }
@@ -274,8 +241,6 @@ final class FullKeyboardEngine {
         swipedWord = nil
         finishedWord = nil
         autocorrect.forgetCorrection()
-        adaptiveTouch?.beginSession()
-        syncAdaptiveField()
         cancelAllTouches()
         trackpadSelectionState.pendingDictation = nil
         rebuildLayout(cause: "field")
@@ -297,8 +262,6 @@ final class FullKeyboardEngine {
             swipedWord = nil
         }
         finishedWord = nil
-        syncAdaptiveField()
-        adaptiveLearning?.hostChanged(before: textBefore)
         settleTypingContext()
         refreshAutoCapitalization()
         refreshSuggestions()
@@ -332,7 +295,6 @@ final class FullKeyboardEngine {
     }
 
     func refreshSuggestions() {
-        syncLearning()
         let next: [KeyboardSuggestion]
         if let swipeSuggestions {
             next = displayed(swipeSuggestions)
@@ -392,26 +354,7 @@ final class FullKeyboardEngine {
                 TypingLogField("candidates", TypingLogger.candidates(suggestions)),
             ])
         }
-        if let journal = learning {
-            let token = replacing
-            if let token, !token.isEmpty, token != suggestion.replacement {
-                journal.record(.picked, typed: token, final: suggestion.replacement, language: autocorrect.language.rawValue)
-            } else {
-                journal.didFinish(word: token, language: autocorrect.language.rawValue)
-                // Tapping what you typed over the autocorrection space would apply turns it down.
-                if suggestion.kind == .keepLiteral, let token,
-                   let autoFix = suggestions.first(where: \.willAutoReplace) {
-                    let language = (autocorrect.lastFixLanguage ?? autocorrect.language).rawValue
-                    journal.record(.keptTyped, typed: autoFix.replacement, final: token, language: language)
-                }
-            }
-        }
         if let token = replacing {
-            adaptiveLearning?.picked(
-                token: token, replacement: suggestion.replacement,
-                overCorrection: suggestion.kind == .keepLiteral && suggestions.contains(where: \.willAutoReplace),
-                before: textBefore
-            )
             for _ in 0..<token.count {
                 target.deleteBackward()
             }
@@ -425,8 +368,6 @@ final class FullKeyboardEngine {
     /// Types an emoji from the emoji panel: no spacing or autocorrect around it.
     func insertEmoji(_ text: String, source: String) {
         commitHangulComposition()
-        adaptiveTouch?.forget()
-        learning?.didFinish(word: AutocorrectEngine.currentToken(in: textBefore), language: autocorrect.language.rawValue)
         insert(text, source: source)
     }
 
@@ -463,7 +404,6 @@ final class FullKeyboardEngine {
             beginTwoThumbSelectionIfEnabled(with: id, at: point)
             return
         }
-        let downPoint = point
         let point = pointOnKeys(point)
         guard let key = key(at: point) else { return }
         lastKeyTouchAt = clock()
@@ -485,7 +425,7 @@ final class FullKeyboardEngine {
                 activeAccentMenu = nil
                 activeAccentTouchID = nil
             } else {
-                commitCharacter(touch.key, at: touch.startPoint, down: touch.downPoint)
+                commitCharacter(touch.key, at: touch.startPoint)
             }
             touch.committed = true
             touches[other] = touch
@@ -499,9 +439,7 @@ final class FullKeyboardEngine {
             returnLayer: nil
         )
         touch.claimed = !key.hitFrame.contains(point)
-        touch.downPoint = downPoint
         if key.character != nil {
-            learning?.recordTap(on: key, at: point)
         }
         switch key.kind {
         case .shift:
@@ -661,7 +599,6 @@ final class FullKeyboardEngine {
         forgetTypingContext()
         tokenTaps.removeAll()
         finishedWord = nil
-        adaptiveTouch?.forget()
         suggestionSpaceBefore = nil
         target.adjustTextPosition(byCharacterOffset: offset)
         refreshAutoCapitalization()
@@ -703,7 +640,7 @@ final class FullKeyboardEngine {
         switch touch.key.kind {
         case .character:
             if !touch.committed {
-                commitCharacter(touch.key, at: touch.startPoint, down: touch.downPoint)
+                commitCharacter(touch.key, at: touch.startPoint)
             }
         case .shift:
             // Hold shift, slide to a letter, let go: a capital, as on Apple's keyboard.
@@ -738,8 +675,7 @@ final class FullKeyboardEngine {
                 ])
                 break
             }
-            learning?.didFinish(word: AutocorrectEngine.currentToken(in: textBefore), language: autocorrect.language.rawValue)
-            typingLog?.edit("return", [
+                typingLog?.edit("return", [
                 TypingLogField("inserted", .string("\n")),
                 TypingLogField("returnKeyType", .string(TypingLogTraits.name(target.returnKeyType ?? .default))),
                 TypingLogField("send", .bool(target.returnKeyType == .send)),
@@ -830,7 +766,7 @@ final class FullKeyboardEngine {
 
     /// Delete right after an autocorrection takes only the space or mark after it, as Apple's
     /// keyboard does (black box, iOS 27.2), and the strip then offers what you typed
-    /// (`offeringRevert`); Adaptive touch keeps the word's taps for that revert.
+    /// (`offeringRevert`).
     func deleteBackward(takesSwipeBack: Bool = true, source: String = "key") {
         if deleteHangulBackward() { return }
         // The held space is a boundary question that deletes nothing: ask it before forgetting
@@ -838,15 +774,10 @@ final class FullKeyboardEngine {
         if takesSwipeBack, dropsHeldSpace() { return }
         forgetTypingContext()
         // Right after a swipe, delete takes back its whole word (and the space it added),
-        // unless its experiment asks for one character at a time, as anywhere else.
+        // unless the swipe-delete preference asks for one character at a time, as elsewhere.
         let swiped = swipedWord
         swipedWord = nil
         if takesSwipeBack, !deletesSwipedWordsLetterByLetter, let swiped, deleteSwipedWord(swiped) { return }
-        let before = textBefore
-        learning?.willErase(word: AutocorrectEngine.currentToken(in: before))
-        if autocorrect.revertibleCorrection(before: before.map { String($0.dropLast()) }) == nil {
-            adaptiveLearning?.willDelete(before: before)
-        }
         if let log = typingLog {
             let deleted = target.documentContextBeforeInput?.last.map { String($0) }
             log.edit("delete", [
@@ -868,12 +799,10 @@ final class FullKeyboardEngine {
         commitHangulComposition()
         forgetTypingContext()
         swipedWord = nil
-        adaptiveTouch?.forget()
         guard let before = textBefore, !before.isEmpty else {
             deleteBackward(takesSwipeBack: false, source: "repeat_word")
             return
         }
-        learning?.willErase(word: AutocorrectEngine.currentToken(in: before))
         var count = 0
         var index = before.endIndex
         while index > before.startIndex, before[before.index(before: index)].isWhitespace {
@@ -899,8 +828,7 @@ final class FullKeyboardEngine {
 
     // MARK: - Typing
 
-    /// `down`: where a tap's finger went down, for Adaptive touch (nil for a slide from shift).
-    private func commitCharacter(_ key: KeyboardKey, at point: CGPoint, down: CGPoint? = nil) {
+    private func commitCharacter(_ key: KeyboardKey, at point: CGPoint) {
         guard let character = key.character else { return }
         if typeHangul(character) {
             shift.didTypeOneShot()
@@ -918,9 +846,6 @@ final class FullKeyboardEngine {
         if dropsSuggestionSpace(before: text) || !correctWord(endingWith: text) {
             insert(text, source: "key", at: point)
         }
-        if let down, layerState.layer == .letters, character.first?.isLetter == true {
-            adaptiveLearning?.typed(character, down: down, slid: pointOnKeys(down) != point)
-        }
         logState("typed")
     }
 
@@ -937,8 +862,6 @@ final class FullKeyboardEngine {
         guard let last = before?.last, last.isLetter, let token = AutocorrectEngine.currentToken(in: before) else { return false }
         // "approx." and "etc." are abbreviations, not typos.
         if mark == ".", AutocorrectEngine.abbreviations.contains(token.lowercased()) { return false }
-        learning?.didFinish(word: token, language: autocorrect.language.rawValue)
-        syncLearning()
         autocorrect.decoderTaps = currentTokenTaps
         guard finishWord(ending: text) else { return false }
         finishedWord = nil
@@ -952,14 +875,12 @@ final class FullKeyboardEngine {
     /// Puts your text replacement in place of its shortcut as `ending` (a space or a closing
     /// mark; nothing for return, whose new line follows) finishes it, as Apple's keyboard does
     /// (black box, iOS 27.2), whatever autocorrect would do. There, delete right after takes
-    /// only `ending` back, never the replacement, and keeping the shortcut never turns it
-    /// off: so no undo is recorded and nothing is learned. False, typing nothing, when no
-    /// shortcut ends the text.
+    /// only `ending` back, never the replacement. False, typing nothing, when no shortcut
+    /// ends the text.
     private func applyTextReplacement(ending: String) -> Bool {
         let before = textBefore
         guard field.takesWords, target.autocorrectionType != .no,
               let replaced = autocorrect.textReplacement(before: before) else { return false }
-        adaptiveLearning?.finish(token: replaced.typed, corrected: replaced.replacement, before: before)
         rememberTypingContext(
             before: before.map { String($0.dropLast(replaced.typed.count)) },
             inserted: replaced.replacement + ending
@@ -1017,8 +938,7 @@ final class FullKeyboardEngine {
                before: String(finished.before.dropLast())
            ) {
             // Two words machine-joined teach nothing.
-            adaptiveTouch?.forget()
-            let original = finished.text + " " + token
+                let original = finished.text + " " + token
             rememberTypingContext(before: String(before.dropLast(original.count)), inserted: merged + ending)
             for _ in 0..<original.count {
                 target.deleteBackward()
@@ -1032,7 +952,6 @@ final class FullKeyboardEngine {
                 TypingLogField("merged", .bool(true)),
             ])
             target.insertText(smartened(merged + ending))
-            learning?.record(.autocorrected, typed: token, final: merged, language: autocorrect.language.rawValue)
             recordCorrection(original: original, corrected: merged, ending: ending, changes: [.init(from: token, to: merged, language: autocorrect.language)])
             swipedWord = nil
             return true
@@ -1049,7 +968,6 @@ final class FullKeyboardEngine {
             revised = (finished.text, to)
         }
         guard fix != nil || revised != nil else { return false }
-        adaptiveLearning?.finish(token: token, corrected: fix?.replacement, previousRevised: revised != nil, before: before)
         let original = (revised.map { $0.from + " " } ?? "") + token
         let inserted = (revised.map { $0.to + " " } ?? "") + word + ending
         rememberTypingContext(before: String(before.dropLast(original.count)), inserted: inserted)
@@ -1071,11 +989,9 @@ final class FullKeyboardEngine {
         if let revised {
             let language = autocorrect.lastRevisionLanguage ?? autocorrect.language
             changes.append(.init(from: revised.from, to: revised.to, language: language))
-            learning?.record(.autocorrected, typed: revised.from, final: revised.to, language: language.rawValue)
         }
         if fix != nil {
             changes.append(.init(from: token, to: word, language: fixLanguage))
-            learning?.record(.autocorrected, typed: token, final: word, language: fixLanguage?.rawValue)
         }
         recordCorrection(original: original, corrected: String(inserted.dropLast(ending.count)), ending: ending, changes: changes)
         swipedWord = nil
@@ -1091,7 +1007,6 @@ final class FullKeyboardEngine {
 
     /// The strip's revert: what you typed back in place of the latest autocorrection, without
     /// the space or mark delete took, as Apple's bubble puts it back; space then keeps it.
-    /// Learn how I type and Adaptive touch take it as an undone autocorrection.
     private func revertCorrection() {
         guard let correction = autocorrect.revertibleCorrection(before: textBefore) else {
             return refreshSuggestions()
@@ -1111,11 +1026,9 @@ final class FullKeyboardEngine {
         }
         tokenTaps.removeAll()
         finishedWord = nil
-        adaptiveLearning?.undone(original: correction.original)
         target.insertText(smartened(correction.original))
         for change in correction.changes {
             autocorrect.suppressAndKeep(change.from)
-            learning?.record(.undone, typed: change.to, final: change.from, language: change.language?.rawValue)
         }
         lastSpaceAt = nil
         didEdit()
@@ -1180,8 +1093,6 @@ final class FullKeyboardEngine {
         defer { if ending.isEmpty { holdSpaceAfterWord(spaceBar: true) } }
         let token = AutocorrectEngine.currentToken(in: textBefore)
         let taps = currentTokenTaps
-        learning?.didFinish(word: token, language: autocorrect.language.rawValue)
-        syncLearning()
         autocorrect.decoderTaps = taps
         if !afterSwipe, applyTextReplacement(ending: ending) {
             lastSpaceAt = now
@@ -1232,10 +1143,6 @@ final class FullKeyboardEngine {
             tokenTaps.append(point.map { CGPoint(x: layout.unsplitX($0.x), y: $0.y) })
         } else {
             tokenTaps.removeAll()
-            if let adaptive = adaptiveLearning {
-                let before = textBefore
-                adaptive.finish(token: AutocorrectEngine.currentToken(in: before), before: before)
-            }
         }
         if let source {
             typingLog?.edit("insert", [
@@ -1250,15 +1157,6 @@ final class FullKeyboardEngine {
         layerState.didInsert(text)
         rebuildLayoutIfNeeded()
         didEdit()
-    }
-
-    /// Hands what the journal learned (typos, rejected corrections) to autocorrect;
-    /// nothing while Learn how I type is off.
-    private func syncLearning() {
-        autocorrect.applyLearning(
-            journal?.typingLearning(for: autocorrect.language) ?? TypingLearning(),
-            partner: journal?.typingLearning(for: autocorrect.partner?.language) ?? TypingLearning()
-        )
     }
 
     // MARK: - Swipe typing (Settings › Keyboard › Swipe typing; SwipeTyping.swift)
@@ -1323,9 +1221,7 @@ final class FullKeyboardEngine {
         let capital = swipeCapital
         let word = swipeCased(first, capital: capital)
         let inserted = (space ? " " : "") + word
-        if space { learning?.didFinish(word: AutocorrectEngine.currentToken(in: before), language: autocorrect.language.rawValue) }
         tokenTaps.removeAll()
-        adaptiveTouch?.forget()
         typingLog?.edit("insert", [
             TypingLogField("inserted", .string(inserted)),
             TypingLogField("src", .string("swipe")),
@@ -1390,7 +1286,6 @@ final class FullKeyboardEngine {
         guard let swiped = swipedWord, let first = text.first, !Self.swipeJoiners.contains(first),
               let before = typingContext, before.hasSuffix(swiped.word) else { return }
         swipedWord = nil
-        learning?.didFinish(word: AutocorrectEngine.currentToken(in: before), language: autocorrect.language.rawValue)
         typingLog?.edit("insert", [
             TypingLogField("inserted", .string(" ")),
             TypingLogField("src", .string("swipe_space")),

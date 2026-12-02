@@ -77,8 +77,6 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
 
     /// Opens Hex's keyboard setup screen without starting a session.
     case setup
-    /// Opens the Learning page for manual sentence entry and recording.
-    case learning
     /// Opens Settings › Dictation, where Translate what I say downloads its languages: the
     /// keyboard's note after a dictation went in as spoken.
     case translationSettings
@@ -109,8 +107,6 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
             self = .setup
         case "/translation":
             self = .translationSettings
-        case "/learning":
-            self = .learning
         case "/start":
             self = .startSession(requestedAt: requestedAt)
         case "/record":
@@ -128,14 +124,14 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     /// Opens a page of Hex, starting no session.
     var opensPage: Bool {
         switch self {
-        case .setup, .translationSettings, .learning: true
+        case .setup, .translationSettings: true
         case .startSession, .startRecording: false
         }
     }
 
     var requestedAt: TimeInterval? {
         switch self {
-        case .setup, .translationSettings, .learning:
+        case .setup, .translationSettings:
             nil
         case .startSession(let ts), .startRecording(_, let ts, _):
             ts
@@ -159,9 +155,6 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
 
         case .translationSettings:
             components.path = "/translation"
-        case .learning:
-            components.path = "/learning"
-
         case .startSession(let requestedAt):
             components.path = "/start"
             if let requestedAt {
@@ -198,10 +191,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
     let resultExpiresAt: TimeInterval?
     let transcript: String?
     let message: String?
-    /// The raw transcript behind `transcript`, before cleanup and formatting, sent only while
-    /// Learn how I type is on so the keyboard can tell misheard words from formatting.
-    /// Nil when it can't be learned from (translated) or the experiment is off.
-    let heard: String?
     /// Record typing logs: what each step of the dictation made of it, sent only while
     /// that experiment is on.
     let stages: DictationStages?
@@ -224,7 +213,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
         resultExpiresAt: TimeInterval? = nil,
         transcript: String? = nil,
         message: String? = nil,
-        heard: String? = nil,
         stages: DictationStages? = nil,
         translationFailure: TranslationFailure? = nil,
         messageAt: TimeInterval? = nil
@@ -240,7 +228,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
         self.resultExpiresAt = resultExpiresAt
         self.transcript = transcript
         self.message = message
-        self.heard = heard
         self.stages = stages
         self.translationFailure = translationFailure
         self.messageAt = messageAt
@@ -314,7 +301,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
             resultExpiresAt: resultExpiresAt,
             transcript: transcript,
             message: message,
-            heard: heard,
             stages: stages,
             translationFailure: translationFailure,
             messageAt: messageAt
@@ -351,7 +337,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
             resultID: resultID,
             resultExpiresAt: resultExpiresAt,
             transcript: transcript,
-            heard: heard,
             stages: stages,
             translationFailure: translationFailure
         )
@@ -373,8 +358,6 @@ nonisolated struct KeyboardSnapshot: Codable, Equatable, Sendable {
 nonisolated struct KeyboardHeldDictation: Codable, Equatable, Sendable {
     let id: String
     let text: String
-    /// Learn how I type's raw transcript, as `KeyboardSnapshot.heard`.
-    let heard: String?
     /// The field it was started in (`UITextDocumentProxy.documentIdentifier`), when UIKit named it.
     let document: UUID?
     let finishedAt: TimeInterval
@@ -503,7 +486,6 @@ struct KeyboardBridge {
         static let fullAccessOff = "keyboard.fullAccessOff"
         static let appMicrophoneAllowed = "app.microphoneAllowed"
         static let quickWakeEnabled = "settings.quickWakeEnabled"
-        static let noiseReductionEnabled = "settings.noiseReductionEnabled"
         static let lastEmptyDictationAt = "keyboard.lastEmptyDictationAt"
         static let heldDictation = "keyboard.heldDictation"
         static let shownAt = "keyboard.shownAt"
@@ -513,10 +495,60 @@ struct KeyboardBridge {
     private let defaults: UserDefaults?
     private let encoder = JSONEncoder()
     private static let legacyQwenCleanupVersion = "settings.legacyQwenCleanupVersion"
+    private static let removedFeaturesCleanupVersion = "settings.removedLearningNoiseCleanupVersion"
     private let decoder = JSONDecoder()
 
     init(defaults: UserDefaults? = UserDefaults(suiteName: Self.appGroup)) {
         self.defaults = defaults
+        // Remove preferences and local files left by the now-deleted personal-learning,
+        // adaptive-touch and noise-reduction features. This is a one-time on-device migration.
+        // Use standard defaults as the marker when Full Access/App Group is unavailable, so
+        // app-local fallback files are still removed in that configuration.
+        let cleanupDefaults = defaults ?? UserDefaults.standard
+        if cleanupDefaults.integer(forKey: Self.removedFeaturesCleanupVersion) < 2 {
+            if let defaults {
+                let removedExactKeys: Set<String> = [
+                    "experiments.typingJournal",
+                    "experiments.learnPerLanguage",
+                    "experiments.adaptiveTouch",
+                    "settings.noiseReductionEnabled",
+                    "settings.appVoiceProcessingEnabled",
+                    "keyboard.nativeStereoChannelAvailable",
+                    "keyboard.nativeStereoReferenceLevelDB",
+                    "keyboard.snapshot",
+                    "keyboard.heldDictation",
+                    "speechLearning.pending.v1",
+                    "speechLearning.samples.v1",
+                    "adaptiveTouch.summary.taps",
+                    "typingJournal.disabledDictationFixes",
+                    "typingJournal.erasedAt",
+                ]
+                for key in defaults.dictionaryRepresentation().keys {
+                    if removedExactKeys.contains(key)
+                        || key.hasPrefix("keyboard.learnedWords")
+                        || key.hasPrefix("typingJournal.")
+                        || key.hasPrefix("adaptiveTouch.")
+                        || key.hasPrefix("speechLearning.") {
+                        defaults.removeObject(forKey: key)
+                    }
+                }
+            }
+
+            let manager = FileManager.default
+            if let group = manager.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroup) {
+                try? manager.removeItem(at: group.appendingPathComponent("typing-journal.json"))
+                try? manager.removeItem(at: group.appendingPathComponent("Library/Application Support/HEXSpeechLearning", isDirectory: true))
+            }
+            if let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                try? manager.removeItem(at: support.appendingPathComponent("AdaptiveTouch", isDirectory: true))
+                try? manager.removeItem(at: support.appendingPathComponent("HEXSpeechLearning", isDirectory: true))
+            }
+            if let documents = manager.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? manager.removeItem(at: documents.appendingPathComponent("HEXSpeechLearning-local", isDirectory: true))
+            }
+            cleanupDefaults.set(2, forKey: Self.removedFeaturesCleanupVersion)
+        }
+
         // Remove the API key left by older Qwen3-ASR builds; the engine and setting are gone.
         if let defaults, defaults.integer(forKey: Self.legacyQwenCleanupVersion) < 1 {
             defaults.removeObject(forKey: "settings.qwenAPIKey")
@@ -682,12 +714,6 @@ struct KeyboardBridge {
     var quickWakeEnabled: Bool {
         get { defaults?.bool(forKey: Key.quickWakeEnabled) ?? false }
         nonmutating set { defaults?.set(newValue, forKey: Key.quickWakeEnabled) }
-    }
-
-    /// Background-noise suppression for dictation capture, independent of Whisper mode.
-    var noiseReductionEnabled: Bool {
-        get { defaults?.bool(forKey: Key.noiseReductionEnabled) ?? false }
-        nonmutating set { defaults?.set(newValue, forKey: Key.noiseReductionEnabled) }
     }
 
     /// Whether Hex has the microphone, as the app last read it. Only the app sets this. A

@@ -168,7 +168,7 @@ final class GreeklishRomanizerTests: XCTestCase {
         var stages = await pipeline.run(heard)
         XCTAssertEqual(stub.inputs, [heard])
         XCTAssertEqual(stages.formatted, "I'll be late")
-        XCTAssertEqual(stages.heard, "Tha argiso", "learning still compares Latin words")
+        XCTAssertEqual(stages.heard, "Tha argiso", "romanized output is used by the pipeline")
 
         stub.status = .supported
         stages = await pipeline.run(heard)

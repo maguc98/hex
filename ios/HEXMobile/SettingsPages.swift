@@ -726,7 +726,6 @@ struct KeyboardSettingsPage: View {
 /// under Advanced the typing logs you can record to export.
 struct PrivacySettingsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var learnTyping = TypingJournalSettings().isEnabled
     @State private var typingLogs = TypingLogSettings().isEnabled
     @State private var showTypingLogs = false
     @State private var confirmingTypingLogs = SettingsSnapshotFixture.confirmsTypingLogs
@@ -743,28 +742,10 @@ struct PrivacySettingsPage: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 2)
 
-            SettingsCard {
-                // Not only for the full keyboard: it also learns from dictations the
-                // dictation bar inserts. On until turned off (`TypingJournalSettings`).
-                SettingsToggleRow(
-                    title: String(localized: "Learn how I type"),
-                    detail: String(localized: "Learns on this iPhone from your taps and the words you fix in Hex"),
-                    isOn: $learnTyping
-                )
-
-                if learnTyping {
-                    SettingsDivider()
-                    TypingInsightsView()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                }
-            }
-
             SettingsSectionHeader(title: "Advanced")
 
             SettingsCard {
-                // Apart from Learn how I type: this keeps everything, to export and train on.
+                // Optional diagnostic export only; these records are never used by autocorrect or a personal model.
                 // Turning it on asks first (App Review 2.5.14); turning it off doesn't.
                 SettingsToggleRow(
                     title: String(localized: "Record typing logs"),
@@ -800,19 +781,14 @@ struct PrivacySettingsPage: View {
                 }
             }
         }
-        .animation(HexMotion.settleAnimation(reduceMotion: reduceMotion), value: learnTyping)
         .animation(HexMotion.settleAnimation(reduceMotion: reduceMotion), value: typingLogs)
         .sheet(isPresented: $showTypingLogs) {
             TypingLogsView()
-        }
-        .onChange(of: learnTyping) { _, enabled in
-            TypingJournalSettings().isEnabled = enabled
         }
         .onChange(of: typingLogs) { _, enabled in
             TypingLogSettings().isEnabled = enabled
         }
         .onAppear {
-            learnTyping = TypingJournalSettings().isEnabled
             typingLogs = TypingLogSettings().isEnabled
         }
     }
@@ -827,9 +803,6 @@ struct ExperimentsSettingsPage: View {
     @State private var twoLanguageDictation = TwoLanguageDictationSettings().isEnabled
     @State private var appleIntelligenceCleanup = AppleIntelligenceCleanupSettings().isEnabled
     @State private var cleanupAvailability = AppleIntelligenceCleanupAvailability.current
-    @State private var adaptiveTouch = AdaptiveTouchSettings().isEnabled
-    @State private var adaptiveTouchStatus = AdaptiveTouchStatus.sessionOnly
-    @State private var confirmingTouchReset = false
     @State private var germanSpatialAutocorrect = FullKeyboardSettings().germanSpatialAutocorrect
     @State private var koreanKeyboard = FullKeyboardSettings().koreanKeyboard
     @State private var dvorakPunctuation = FullKeyboardSettings().dvorakPunctuation
@@ -840,7 +813,6 @@ struct ExperimentsSettingsPage: View {
     @State private var deletesSwipedWordsLetterByLetter = FullKeyboardSettings().deletesSwipedWordsLetterByLetter
     @State private var hideWordSuggestions = FullKeyboardSettings().hideWordSuggestions
     @State private var joinsKeyboardWhenUnfolded = FullKeyboardSettings().joinsKeyboardWhenUnfolded
-    @State private var learnPerLanguage = TypingJournalSettings().learnsPerLanguage
     @State private var multilingualParakeet = MultilingualParakeetSettings().isEnabled
     private let multilingualParakeetFits = MultilingualParakeetSettings.fits()
     @State private var keyboardParakeet = KeyboardParakeetSettings().isEnabled
@@ -859,9 +831,6 @@ struct ExperimentsSettingsPage: View {
             }
             .onChange(of: joinsKeyboardWhenUnfolded) { _, enabled in
                 FullKeyboardSettings().joinsKeyboardWhenUnfolded = enabled
-            }
-            .onChange(of: learnPerLanguage) { _, enabled in
-                TypingJournalSettings().learnsPerLanguage = enabled
             }
             .onChange(of: multilingualParakeet) { _, enabled in
                 guard enabled != MultilingualParakeetSettings().isEnabled else { return }
@@ -893,10 +862,6 @@ struct ExperimentsSettingsPage: View {
             .onChange(of: twoLanguageDictation) { _, enabled in
                 TwoLanguageDictationSettings().isEnabled = enabled
             }
-            .onChange(of: adaptiveTouch) { _, enabled in
-                AdaptiveTouchSettings().isEnabled = enabled
-                refreshAdaptiveTouchStatus()
-            }
     }
 
     private var switches: some View {
@@ -925,7 +890,6 @@ struct ExperimentsSettingsPage: View {
         SettingsPageScaffold(title: "Experiments") {
             SettingsCard { rows }
         }
-        .animation(HexMotion.settleAnimation(reduceMotion: reduceMotion), value: adaptiveTouch)
         .animation(HexMotion.settleAnimation(reduceMotion: reduceMotion), value: keyboardThemes)
     }
 
@@ -966,43 +930,6 @@ struct ExperimentsSettingsPage: View {
 
         SettingsDivider()
 
-        SettingsToggleRow(
-            title: String(localized: "Adaptive touch"),
-            detail: String(localized: "Learns on this iPhone where you tap each key. Stores no text."),
-            isOn: $adaptiveTouch
-        )
-
-        if adaptiveTouch {
-            Text(adaptiveTouchStatusText)
-                .font(.system(size: 12))
-                .foregroundStyle(HexTheme.textMuted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-                .accessibilityIdentifier("adaptive-touch-status")
-
-            SettingsDivider()
-
-            Button {
-                confirmingTouchReset = true
-            } label: {
-                Text("Reset touch learning")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(HexTheme.textBase)
-                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .confirmationDialog("Reset touch learning?", isPresented: $confirmingTouchReset, titleVisibility: .visible) {
-                Button("Reset touch learning", role: .destructive) {
-                    AdaptiveTouchSettings().requestReset()
-                    refreshAdaptiveTouchStatus()
-                }
-            }
-        }
-
-        SettingsDivider()
 
         // Off by default: German keeps the dictionary engine until this is on, and
         // then only while Spatial autocorrect is on too (Settings › Keyboard).
@@ -1091,15 +1018,6 @@ struct ExperimentsSettingsPage: View {
 
         SettingsDivider()
 
-        // Off by default: one shared list of learned words and fixes, as before.
-        SettingsToggleRow(
-            title: String(localized: "Learn each language separately"),
-            detail: String(localized: "Learned words and fixes stay with their language"),
-            isOn: $learnPerLanguage
-        )
-
-        SettingsDivider()
-
         // Off by default: Parakeet Ultra (ParakeetUltraTranscriber) for its 25 languages,
         // downloaded when turned on and deleted when turned off.
         SettingsToggleRow(
@@ -1148,8 +1066,6 @@ struct ExperimentsSettingsPage: View {
         twoLanguageDictation = TwoLanguageDictationSettings().isEnabled
         appleIntelligenceCleanup = AppleIntelligenceCleanupSettings().isEnabled
         cleanupAvailability = AppleIntelligenceCleanupAvailability.current
-        adaptiveTouch = AdaptiveTouchSettings().isEnabled
-        refreshAdaptiveTouchStatus()
         germanSpatialAutocorrect = FullKeyboardSettings().germanSpatialAutocorrect
         koreanKeyboard = FullKeyboardSettings().koreanKeyboard
         dvorakPunctuation = FullKeyboardSettings().dvorakPunctuation
@@ -1160,7 +1076,6 @@ struct ExperimentsSettingsPage: View {
         deletesSwipedWordsLetterByLetter = FullKeyboardSettings().deletesSwipedWordsLetterByLetter
         hideWordSuggestions = FullKeyboardSettings().hideWordSuggestions
         joinsKeyboardWhenUnfolded = FullKeyboardSettings().joinsKeyboardWhenUnfolded
-        learnPerLanguage = TypingJournalSettings().learnsPerLanguage
         multilingualParakeet = MultilingualParakeetSettings().isEnabled
         keyboardParakeet = KeyboardParakeetSettings().isEnabled
     }
@@ -1169,21 +1084,7 @@ struct ExperimentsSettingsPage: View {
         ParakeetUltraTranscriber.downloadSize
     }
 
-    private var adaptiveTouchStatusText: String {
-        switch adaptiveTouchStatus {
-        case .sessionOnly:
-            String(localized: "Without Full Access, resets when the keyboard closes")
-        case .learning(let taps):
-            String(localized: "Learning: \(taps) of \(AdaptiveTouchModel.activeTaps) taps")
-        case .active:
-            String(localized: "Active, using your own key centers")
-        }
-    }
 
-    private func refreshAdaptiveTouchStatus() {
-        adaptiveTouchStatus = SettingsSnapshotFixture.adaptiveTouchStatus
-            ?? AdaptiveTouchStatus.current(fullAccessConfirmed: KeyboardBridge().fullAccessSeenAt != nil)
-    }
 }
 
 /// Experiments › Keyboard themes: the theme the full keyboard draws while it's on.

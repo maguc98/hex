@@ -527,15 +527,12 @@ final class TypingReplayTests: XCTestCase {
     /// field keeps `FixtureTextTarget`'s own default, `.sentences`
     /// (FullKeyboardSnapshotStage.swift:583): the people who recorded these sentences typed
     /// them into ordinary fields, which capitalise sentence starts, and the report compares
-    /// letters only. It leaves out the typing journal and adaptive touch, which
-    /// `FullKeyboardView.syncSettings` supplies: each sentence starts on a fresh engine, so it
-    /// has no fixes or adaptive key centres of its own to apply, and the replay keeps their
-    /// shared stores from carrying one sentence's learning into the next.
+    /// Build a standard keyboard with system autocorrect and explicit preferences only.
     private func makeKeyboard() throws -> (FixtureTextTarget, FullKeyboardEngine, KeyboardKeyPlaneView) {
         let target = FixtureTextTarget()
         let engine = FullKeyboardEngine(
             target: target,
-            autocorrect: AutocorrectEngine(learnedWords: LearnedWordsStore(defaults: defaults))
+            autocorrect: AutocorrectEngine()
         )
         engine.width = 390
         engine.language = .english

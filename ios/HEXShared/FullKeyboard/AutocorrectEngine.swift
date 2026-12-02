@@ -3,7 +3,7 @@ import UIKit
 /// One slot in the 3-column suggestion strip above the keys.
 nonisolated struct KeyboardSuggestion: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
-        /// Left slot (`"typed"`): keeps the exact characters and teaches Hex not to rewrite them.
+        /// Left slot (`"typed"`): keeps the exact characters for this word in this field.
         case keepLiteral
         /// Center slot: best replacement or completion (`autoReplace` highlights when Space will apply it).
         case primary(autoReplace: Bool)
@@ -32,140 +32,11 @@ nonisolated struct KeyboardSuggestion: Equatable, Sendable {
     }
 }
 
-/// Persists words the user explicitly kept twice, bounded to 2,000 words / 64 KB in the App Group.
-/// Delete what Hex learned removes them, and a keyboard that loaded them earlier drops its copy.
-@MainActor
-final class LearnedWordsStore {
-    nonisolated static let defaultsKey = "keyboard.learnedWords"
-    nonisolated static let scopedPrefix = defaultsKey + "."
-    static let maxWords = 2_000
-    static let maxBytes = 64 * 1024
-
-    private let defaults: UserDefaults?
-    /// The language this list belongs to (`Learn each language separately`); nil is the
-    /// shared list every language uses while the experiment is off.
-    private let language: String?
-    private var storage: [String] = []
-    private var wordSet: Set<String> = []
-    private var sessionKeepCounts: [String: Int] = [:]
-    private var loadedAt = Date().timeIntervalSince1970
-
-    init(defaults: UserDefaults? = UserDefaults(suiteName: KeyboardBridge.appGroup), language: String? = nil) {
-        self.defaults = defaults
-        self.language = language
-        load()
-    }
-
-    /// This list's words for one language, made on first use and seeded from the shared list.
-    func scoped(to language: String) -> LearnedWordsStore {
-        LearnedWordsStore(defaults: defaults, language: language)
-    }
-
-    nonisolated static func key(for language: String) -> String {
-        defaultsKey + "." + language
-    }
-
-    /// Whether `key` is a language's own list (`keyboard.learnedWords.<code>`).
-    nonisolated static func isScopedKey(_ key: String) -> Bool {
-        key.hasPrefix(scopedPrefix)
-    }
-
-    private var storageKey: String {
-        language.map { Self.key(for: $0) } ?? Self.defaultsKey
-    }
-
-    var words: [String] {
-        dropIfErased()
-        return storage
-    }
-
-    func contains(_ word: String) -> Bool {
-        dropIfErased()
-        return wordSet.contains(word.lowercased())
-    }
-
-    /// Records an explicit keep (via `"quoted"` chip or Backspace-revert). Two keeps persist the word.
-    func recordExplicitKeep(_ raw: String) {
-        dropIfErased()
-        let key = raw.lowercased()
-        guard key.count >= 2, key.count <= 40 else { return }
-        let count = (sessionKeepCounts[key] ?? 0) + 1
-        sessionKeepCounts[key] = count
-        if count >= 2 {
-            learn(key)
-        }
-    }
-
-    func learn(_ raw: String) {
-        dropIfErased()
-        let key = raw.lowercased()
-        guard !key.isEmpty, !wordSet.contains(key) else { return }
-        storage.append(key)
-        wordSet.insert(key)
-        while storage.count > Self.maxWords {
-            let evicted = storage.removeFirst()
-            wordSet.remove(evicted)
-        }
-        save()
-    }
-
-    private func dropIfErased() {
-        let erasedAt = TypingJournalSettings(defaults: defaults).erasedAt
-        guard erasedAt > loadedAt else { return }
-        storage = []
-        wordSet = []
-        sessionKeepCounts = [:]
-        loadedAt = erasedAt
-    }
-
-    private func load() {
-        if let data = defaults?.data(forKey: storageKey), data.count <= Self.maxBytes,
-           let decoded = try? JSONDecoder().decode([String].self, from: data) {
-            storage = Array(decoded.suffix(Self.maxWords))
-            wordSet = Set(storage)
-            return
-        }
-        guard language != nil else { return }
-        // A language's list starts with the shared words, and remembers that it was made so a
-        // later shared keep doesn't leak into it.
-        if let data = defaults?.data(forKey: Self.defaultsKey), data.count <= Self.maxBytes,
-           let decoded = try? JSONDecoder().decode([String].self, from: data) {
-            storage = Array(decoded.suffix(Self.maxWords))
-            wordSet = Set(storage)
-        }
-        save()
-    }
-
-    private func save() {
-        guard let defaults else { return }
-        while true {
-            guard let data = try? JSONEncoder().encode(storage) else { return }
-            if data.count <= Self.maxBytes || storage.isEmpty {
-                defaults.set(data, forKey: storageKey)
-                return
-            }
-            let evicted = storage.removeFirst()
-            wordSet.remove(evicted)
-        }
-    }
-}
-
 /// Cautious on-device suggestions and replace-on-space engine combining `UILexicon`,
-/// deterministic contractions/transpositions, QWERTY-ranked `UITextChecker`, and `LearnedWordsStore`.
+/// deterministic contractions/transpositions, and QWERTY-ranked `UITextChecker`.
 @MainActor
 final class AutocorrectEngine {
     let checker: TextChecking
-    /// The words kept in this engine's language: the one shared list, or with Learn each
-    /// language separately on, this language's own (`learnsPerLanguage`).
-    private(set) var learnedWords: LearnedWordsStore
-    private var sharedLearnedWords: LearnedWordsStore
-    /// Experiment (Learn each language separately): each keyboard language keeps its own
-    /// words, seeded from the shared list, and the partner its own too. Off, one shared list.
-    var learnsPerLanguage = false {
-        didSet { if learnsPerLanguage != oldValue { scopeLearnedWords() } }
-    }
-    /// Each language's list once made, so switching back keeps what it holds in memory.
-    private var scopedLearnedWords: [String: LearnedWordsStore] = [:]
     /// Settings › Keyboard › Autocorrect. Off, only your text replacements still show in the
     /// strip and apply on space or a closing mark, as Apple's keyboard does with Auto-Correction
     /// off; a field that turns autocorrection off gets none, as there.
@@ -193,8 +64,7 @@ final class AutocorrectEngine {
         return partner.acceptsAnyLetters == true ? nil : partner
     }
     private var acceptsAnyLetters: Bool?
-    /// The keys you type on, whose neighbours price a slip: `language`'s layout, or a
-    /// partner's primary's, in `layoutLetters`'s arrangement (`setKeys`).
+    /// The current layout's key geometry, used to score nearby-letter slips.
     private(set) var layoutLanguage: KeyboardLanguage = .english
     private(set) var layoutLetters: KeyboardLetterLayout?
     private var lexiconShortcuts: [String: String] = [:]
@@ -203,8 +73,6 @@ final class AutocorrectEngine {
     private var systemLexiconTerms: [String] = []
     private(set) var vocabulary: [String] = []
     private(set) var suppressedInSession: Set<String> = []
-    /// Learn how I type: typos you fixed the same way twice and words you turned down twice.
-    private(set) var learning = TypingLearning()
     private(set) var lastCorrection: AppliedCorrection?
     /// The language of the fix space would apply to the word it was asked about: the
     /// partner's when its fix won, else this engine's; nil for a text replacement.
@@ -224,13 +92,6 @@ final class AutocorrectEngine {
     /// The letter keys for `decoder`, from the current layout.
     var decoderKeys: TypingDecoder.Keys? {
         didSet { partner?.decoderKeys = decoderKeys }
-    }
-    /// The centres Spatial autocorrect reads with Adaptive touch off (the stock ones, or
-    /// moved by Learn how I type), while `decoderKeys` has its personal ones: what space puts
-    /// in is a reading these also clear by the margin, else their own decision. Personal
-    /// centres rank readings; they never make a correction the keyboard wouldn't without them.
-    var decoderBaselineKeys: TypingDecoder.Keys? {
-        didSet { partner?.decoderBaselineKeys = decoderBaselineKeys }
     }
     /// Where each letter of the word being typed was tapped, one point per letter; nil when
     /// the keys don't know (the cursor moved, the text came from elsewhere).
@@ -274,14 +135,8 @@ final class AutocorrectEngine {
     }
     private var decoderCache: (before: String, taps: [CGPoint], partnerWord: Bool, decision: TypingDecoder.Decision?)?
 
-    init(
-        checker: TextChecking? = nil,
-        learnedWords: LearnedWordsStore? = nil
-    ) {
-        let words = learnedWords ?? LearnedWordsStore()
+    init(checker: TextChecking? = nil) {
         self.checker = checker ?? SystemTextChecker()
-        sharedLearnedWords = words
-        self.learnedWords = words
         self.offensiveWords = .bundled(KeyboardLanguage.english.rawValue)
     }
 
@@ -386,7 +241,6 @@ final class AutocorrectEngine {
     /// Follows the keyboard layout. `available` is `UITextChecker.availableLanguages`.
     func setLanguage(_ language: KeyboardLanguage, available: [String] = UITextChecker.availableLanguages) {
         self.language = language
-        scopeLearnedWords()
         layoutLanguage = language
         acceptsAnyLetters = nil
         if partner?.language == language {
@@ -418,11 +272,7 @@ final class AutocorrectEngine {
         partner?.layoutLetters = letters
     }
 
-    /// Bilingual autocorrect's second language (`KeyboardLanguageList.partner`), or nil. It
-    /// shares your words (`learnedWords`, text replacements, Learn how I type) and types on
-    /// this engine's keys, except with Learn each language separately: then it keeps its own
-    /// language's words. None without a dictionary for either language. `checker` is for
-    /// tests.
+    /// Bilingual autocorrect's second language, or nil. It shares explicit vocabulary and text replacements.
     func setPartner(
         _ other: KeyboardLanguage?,
         available: [String] = UITextChecker.availableLanguages,
@@ -433,9 +283,7 @@ final class AutocorrectEngine {
             return
         }
         guard partner?.language != other else { return }
-        let engine = AutocorrectEngine(
-            checker: checker ?? SystemTextChecker(), learnedWords: learnsPerLanguage ? scopedWords(other) : sharedLearnedWords
-        )
+        let engine = AutocorrectEngine(checker: checker ?? SystemTextChecker())
         engine.setLanguage(other, available: available)
         engine.layoutLanguage = layoutLanguage
         engine.layoutLetters = layoutLetters
@@ -443,61 +291,17 @@ final class AutocorrectEngine {
         engine.systemLexiconTerms = systemLexiconTerms
         engine.vocabulary = vocabulary
         engine.lexiconTerms = lexiconTerms
-        if !learnsPerLanguage { engine.learning = learning }
         engine.allowsSwearing = allowsSwearing
         engine.addsCapitals = addsCapitals
         engine.decoderKeys = decoderKeys
-        engine.decoderBaselineKeys = decoderBaselineKeys
         engine.decoderTaps = decoderTaps
         partner = engine
     }
 
-    /// Gives this engine and its partner the list for their languages while Learn each
-    /// language separately is on, or the one shared list while it is off.
-    private func scopeLearnedWords() {
-        let store = learnsPerLanguage ? scopedWords(language) : sharedLearnedWords
-        if store !== learnedWords {
-            learnedWords = store
-            userWordsRevision += 1
-        }
-        guard let partner else { return }
-        let theirs = learnsPerLanguage ? scopedWords(partner.language) : sharedLearnedWords
-        partner.sharedLearnedWords = theirs
-        if theirs !== partner.learnedWords {
-            partner.learnedWords = theirs
-            partner.userWordsRevision += 1
-        }
-    }
-
-    private func scopedWords(_ language: KeyboardLanguage) -> LearnedWordsStore {
-        if let store = scopedLearnedWords[language.rawValue] { return store }
-        let store = sharedLearnedWords.scoped(to: language.rawValue)
-        scopedLearnedWords[language.rawValue] = store
-        return store
-    }
-
-    /// Hands over what the journal learned. With Learn each language separately on, the
-    /// partner gets `partnerLearning` (its own language's) instead of these.
-    func applyLearning(_ learning: TypingLearning, partner partnerLearning: TypingLearning? = nil) {
-        if self.learning != learning {
-            self.learning = learning
-            userWordsRevision += 1
-        }
-        if learnsPerLanguage, let partnerLearning {
-            if let partner, partner.learning != partnerLearning {
-                partner.learning = partnerLearning
-                partner.userWordsRevision += 1
-            }
-            return
-        }
-        partner?.applyLearning(learning)
-    }
-
     func suppressAndKeep(_ word: String) {
         suppressedInSession.insert(word.lowercased())
-        learnedWords.recordExplicitKeep(word)
         userWordsRevision += 1
-        // The partner never learns this keep itself; it only drops its copy of your words.
+        // Keep the partner's session-local suppression state in sync.
         partner?.suppressedInSession.insert(word.lowercased())
         partner?.userWordsRevision += 1
     }
@@ -684,8 +488,6 @@ final class AutocorrectEngine {
         let lower = token.lowercased()
         // Chat shorthand ("brb") is left alone.
         let allowAuto = !suppressedInSession.contains(lower)
-            && !learning.rejected.contains(lower)
-            && !learnedWords.contains(lower)
             && !Self.shorthandAllowlist.contains(lower)
 
         partner?.beforeInput = beforeInput
@@ -730,9 +532,9 @@ final class AutocorrectEngine {
     }
 
     /// The strip's candidates for `token` in this language after `autoFix` (already in the
-    /// strip), at most `limit`: a learned fix or contraction space won't apply, Spatial
-    /// autocorrect's other readings of your taps, spelling guesses for a word the dictionary
-    /// doesn't know (only with `guesses`), then completions.
+    /// strip), at most `limit`: deterministic contraction fixes, Spatial autocorrect's other
+    /// readings of your taps, spelling guesses for a word the dictionary doesn't know
+    /// (only with `guesses`), then completions.
     ///
     /// `corrects` false (Autocorrect off): completions only, as Apple's keyboard with
     /// Auto-Correction off offers "Imagine" for "im" but not "I'm", and nothing for "teh" or
@@ -749,13 +551,10 @@ final class AutocorrectEngine {
         }
 
         if corrects, autoFix == nil {
-            if let learned = learning.typos[lower], mayOffer(learned, replacing: token) {
-                // A learned fix space won't apply (the typo is a real word, or you kept it) is still offered.
-                pool.append(cased(learned, typed: token))
-            } else if language.usesEnglishFixes, let suggested = Self.suggestOnlyContractions[lower] {
+            if language.usesEnglishFixes, let suggested = Self.suggestOnlyContractions[lower] {
                 pool.append(Self.matchCase(of: token, onto: suggested))
-            } else if !suppressedInSession.contains(lower), !learning.rejected.contains(lower),
-                      !learnedWords.contains(lower), let accented = language.accentSuggestions[lower] {
+            } else if !suppressedInSession.contains(lower),
+                      let accented = language.accentSuggestions[lower] {
                 // Offered, never put in by space: the plain spelling is a word of its own
                 // ("e" is "and", "ce" is "to us"), as the contractions above are.
                 pool.append(cased(accented, typed: token))
@@ -851,9 +650,7 @@ final class AutocorrectEngine {
         self.beforeInput = beforeInput
         partner?.beforeInput = beforeInput
         let lower = token.lowercased()
-        guard !suppressedInSession.contains(lower),
-              !learning.rejected.contains(lower),
-              !learnedWords.contains(lower) else { return nil }
+        guard !suppressedInSession.contains(lower) else { return nil }
         guard isEnabled, hasDictionary, !Self.shorthandAllowlist.contains(lower) else { return nil }
         guard let fix = cautiousReplacement(for: token) else { return nil }
         return (token, fix)
@@ -961,25 +758,24 @@ final class AutocorrectEngine {
 
     /// Bilingual autocorrect: `word`, which the partner's dictionary knew, was left as typed
     /// at a sentence's start (no words before to tell the languages apart), and `next` now
-    /// leans this language (`languageLean`): its sure fix (`unambiguousFixes`), as "Im
-    /// going" becomes "I'm going" and "Dont do" "Don't do", while German "Im Haus" stays.
+    /// leans this language (`languageLean`): a deterministic contraction fix such as
+    /// "Im going" -> "I'm going", while German "Im Haus" stays.
     private func bilingualRevision(of word: String, before: String, next: String) -> String? {
         guard let partner = workingPartner, language.usesEnglishFixes, !word.contains("'"),
               let fixed = Self.unambiguousFixes[word.lowercased()], word.count >= 2 else { return nil }
         let lower = word.lowercased()
-        guard !suppressedInSession.contains(lower), !learning.rejected.contains(lower), !learnedWords.contains(lower),
+        guard !suppressedInSession.contains(lower),
               partner.knowsAsTyped(word), next.count >= 2, languageLean(partner, before: next, commonFrom: 2) < 0 else { return nil }
         let rest = before.hasSuffix(word) ? String(before.dropLast(word.count)) : before
         guard languageLean(partner, before: rest) == 0, mayOffer(fixed, after: Self.previousWord(before, token: word)) else { return nil }
         return withoutAddedCapitals(Self.matchCase(of: word, onto: fixed), typed: word)
     }
 
-    /// Whether `token` is a word in this language as typed: the dictionary's, one of your
-    /// own (`UILexicon`, kept twice) or chat shorthand. A name it knows only capitalised
-    /// doesn't count ("paris").
+    /// Whether `token` is a word in this language as typed: the dictionary's, an explicit
+    /// `UILexicon` entry, or chat shorthand. A name it knows only capitalised doesn't count ("paris").
     func knowsAsTyped(_ token: String) -> Bool {
         let lower = token.lowercased()
-        return Self.shorthandAllowlist.contains(lower) || learnedWords.contains(lower)
+        return Self.shorthandAllowlist.contains(lower)
             || lexiconTerms.contains { $0.lowercased() == lower } || checker.isWordValid(token)
     }
 
@@ -1048,11 +844,6 @@ final class AutocorrectEngine {
         // first word).
         if offensiveWords.blocks(lower, allowSwearing: allowsSwearing, after: Self.previousWord(beforeInput ?? "", token: token)) {
             return nil
-        }
-        // A typo you fixed the same way at least twice (Learn how I type), unless what you
-        // typed is a real word: then it is only suggested.
-        if let learned = learning.typos[lower], mayOffer(learned, replacing: token), !checker.isWordValid(token) {
-            return cased(learned, typed: token)
         }
         // Leave ALL-CAPS acronyms (`API`, `PR`, `NYC`) alone unless matched in `UILexicon` above,
         // except unambiguous all-caps contractions/typos of 3+ letters (`DONT` -> `DON'T`, `TEH` -> `THE`).
@@ -1157,8 +948,8 @@ final class AutocorrectEngine {
         return withoutAddedCapitals(cased(accented, typed: token), typed: token)
     }
 
-    /// `candidate` cased as `token` was typed (`matchCase`), less a capital it only has
-    /// from where it was learned (`withoutStrayCapital`).
+    /// `candidate` cased as `token` was typed (`matchCase`), less a capital that isn't
+    /// supported by the token (`withoutStrayCapital`).
     private func cased(_ candidate: String, typed token: String) -> String {
         withoutStrayCapital(Self.matchCase(of: token, onto: candidate), typed: token)
     }
@@ -1172,15 +963,11 @@ final class AutocorrectEngine {
         return lowered == token ? nil : lowered
     }
 
-    /// Whether `word`, capitals and all, is one of your own spellings: a Contacts name or
-    /// other `UILexicon` term, a text replacement's output, a word you kept twice, or a fix
-    /// Hex learned from you. Auto-capitalization off leaves their capitals alone, except a
-    /// capital that `withoutStrayCapital` drops: a Contacts name or learned fix that is also a
-    /// common word ("Will", "World") stays lowercase mid-sentence either way.
+    /// Whether `word`, capitals and all, is an explicit user spelling from the iOS lexicon
+    /// or text replacement. Auto-capitalization off leaves those capitals alone.
     func isOwnSpelling(_ word: String) -> Bool {
         lexiconShortcuts.values.contains(word)
-            || ((lexiconTerms.contains(word) || learning.typos.values.contains(word) || learnedWords.words.contains(word))
-                && withoutStrayCapital(word, typed: "") == word)
+            || (lexiconTerms.contains(word) && withoutStrayCapital(word, typed: "") == word)
     }
 
     /// The very common two-letter word (the language's `commonTwoLetterWords`, commonest
@@ -1210,27 +997,11 @@ final class AutocorrectEngine {
         // the dictionary knows only capitalised. German's list only decides the capital its
         // callers apply to the reading; it never makes a word the dictionary lacks untouchable
         // here.
-        let valid = Self.shorthandAllowlist.contains(lower) || learnedWords.contains(lower)
+        let valid = Self.shorthandAllowlist.contains(lower)
             || lexiconTerms.contains { $0.lowercased() == lower } || checker.isWordValid(token)
             || properNoun(for: token) != nil || partnerWord
         let previous = Self.previousWord(before, token: token)
-        var decision = decoder.decide(taps: taps, typed: lower, previous: previous, literalIsValid: valid, keys: keys)
-        if let baseline = decoderBaselineKeys, let replacement = decision?.replacement {
-            func clears(_ reading: String) -> Bool? {
-                decoder.replaces(with: reading, taps: taps, typed: lower, previous: previous, literalIsValid: valid, keys: baseline)
-            }
-            switch clears(replacement) {
-            case true?:
-                break
-            case false?:
-                // The next reading the baseline would also put in, if any: never a new rewrite,
-                // and no second search on the letter.
-                let readings = decision?.readings ?? []
-                decision?.replacement = readings.lazy.map(\.text).first { $0 != replacement && clears($0) == true }
-            case nil:
-                decision?.replacement = decoder.decide(taps: taps, typed: lower, previous: previous, literalIsValid: valid, keys: baseline)?.replacement
-            }
-        }
+        let decision = decoder.decide(taps: taps, typed: lower, previous: previous, literalIsValid: valid, keys: keys)
         decoderCache = (before, taps, partnerWord, decision)
         return decision
     }
@@ -1334,12 +1105,13 @@ final class AutocorrectEngine {
 
     /// The word of `word`'s group (`contextGroups`) that the words around it make clearly
     /// likelier, cased as `word` is, or nil to keep it. English only, with the layout's
-    /// model, and never a word you kept or Hex learned not to change.
+    /// model, and never a word explicitly suppressed in this keyboard session or in the user's
+    /// configured vocabulary.
     func contextChoice(for word: String, previous: String?, next: String?, startsSentence: Bool = false) -> String? {
         guard isEnabled, language.usesEnglishFixes, let model = contextModel, model.language == language.rawValue,
               let group = Self.contextGroupOf[word.lowercased()] else { return nil }
         let lower = word.lowercased()
-        guard !suppressedInSession.contains(lower), !learning.rejected.contains(lower), !learnedWords.contains(lower),
+        guard !suppressedInSession.contains(lower),
               !lexiconTerms.contains(where: { $0.lowercased() == lower }) else { return nil }
         let own = contextCost(word, previous: previous, next: next, startsSentence: startsSentence, model: model)
         var best: (word: String, cost: Double)?
@@ -1382,15 +1154,13 @@ final class AutocorrectEngine {
 
     /// One word in place of `first`, a space tapped near the letter row's edge (`space`) and
     /// the word being finished (`decoderTaps`), when Spatial autocorrect reads the space as a
-    /// letter ("deli ate" -> "delicate"); nil to keep both. `before` is the text up to the
-    /// end of `first`. `first` and `firstTaps` are as you typed them.
+    /// letter ("deli ate" -> "delicate"); nil to keep both.
     func merge(first: String, firstTaps: [CGPoint], space: CGPoint, second: String, before: String) -> String? {
-        // Adaptive touch's personal centres never join words: the centres read without it decide.
-        guard isEnabled, hasDictionary, let decoder, let keys = decoderBaselineKeys ?? decoderKeys, let taps = decoderTaps,
+        guard isEnabled, hasDictionary, let decoder, let keys = decoderKeys, let taps = decoderTaps,
               decoder.model.language == language.rawValue, !first.contains("'"), !second.contains("'") else { return nil }
         for word in [first, second] {
             let lower = word.lowercased()
-            if suppressedInSession.contains(lower) || learning.rejected.contains(lower) || learnedWords.contains(lower)
+            if suppressedInSession.contains(lower)
                 || Self.shorthandAllowlist.contains(lower) || lexiconTerms.contains(where: { $0.lowercased() == lower }) {
                 return nil
             }
@@ -1403,10 +1173,9 @@ final class AutocorrectEngine {
         return withoutAddedCapitals(Self.matchCase(of: first, onto: merged), typed: first + second)
     }
 
-    /// Your own words for Swipe typing: Contacts names and other `UILexicon` terms, one-word
-    /// text replacements, and words you kept twice that may be offered.
+    /// Explicit words for Swipe typing: UILexicon entries and one-word text replacements.
     var ownWords: [String] {
-        lexiconTerms + lexiconShortcuts.values.filter { !$0.contains(" ") } + learnedWords.words.filter { mayOffer($0) }
+        lexiconTerms + lexiconShortcuts.values.filter { !$0.contains(" ") }
     }
 
     /// The English contractions Hex corrects to or offers ("I'm", "don't", "we'll"), which
@@ -1415,19 +1184,12 @@ final class AutocorrectEngine {
         unambiguousFixes.values.filter { $0.contains("'") } + suggestOnlyContractions.values
     ).sorted()
 
-    /// Gives the decoder your own words: Contacts names and other `UILexicon` terms, the
-    /// one-word outputs of text replacements, words you kept twice, and typo fixes Hex
-    /// learned. Rebuilt only when one of them, or the model, changed.
-    ///
-    /// Also hands it the words never to offer: the language's offensive words, less the swear
-    /// words while Suggest swear words is on. Words Hex learned are left out when offensive;
-    /// your `UILexicon` words never are.
+    /// Gives the decoder explicit words from UILexicon and user text replacements.
     private func syncUserWords() {
         guard let model = decoder?.model else { return }
         let id = ObjectIdentifier(model)
         if let built = userWordsBuilt, built.revision == userWordsRevision, built.model == id { return }
-        let learned = (learnedWords.words + Array(learning.typos.values)).filter { mayOffer($0) }
-        let words = lexiconTerms + Array(lexiconShortcuts.values) + learned
+        let words = lexiconTerms + Array(lexiconShortcuts.values)
         decoder?.userWords = TypingDecoder.UserWords(words, model: model)
         decoder?.neverSuggest = TypingDecoder.NeverSuggest(offensiveWords.blocked(allowSwearing: allowsSwearing), model: model)
         userWordsBuilt = (userWordsRevision, id)

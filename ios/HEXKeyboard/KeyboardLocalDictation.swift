@@ -23,7 +23,6 @@ final class KeyboardLocalDictation {
             jobID: String,
             resultID: String,
             transcript: String,
-            heard: String?,
             stages: DictationStages?,
             translationFailure: TranslationFailure?
         )
@@ -121,11 +120,8 @@ final class KeyboardLocalDictation {
     /// A touch-down capture neither kept nor dropped by then is dropped, so a lost touch never
     /// leaves the microphone open. A hold keeps it at 0.35 s.
     static let armedTimeout: TimeInterval = 3
-    /// Learn how I type's dictation fixes, read when a dictation starts; empty while off.
-    var corrections: () -> [DictationCorrection] = { [] }
     /// The field the keyboard is in, read when a dictation starts.
     var currentDocument: () -> UUID? = { nil }
-    private var activeCorrections: [DictationCorrection] = []
 
     static var isSupported: Bool {
         if #available(iOS 26.0, *) { return true }
@@ -195,7 +191,7 @@ final class KeyboardLocalDictation {
             )
         case .transcribing(let jobID):
             return KeyboardSnapshot(state: .transcribing, heartbeat: now, expiresAt: now + 60, jobID: jobID)
-        case .finished(let jobID, let resultID, let transcript, let heard, let stages, let translationFailure):
+        case .finished(let jobID, let resultID, let transcript, let stages, let translationFailure):
             return KeyboardSnapshot(
                 state: .ready,
                 heartbeat: now,
@@ -203,7 +199,6 @@ final class KeyboardLocalDictation {
                 jobID: jobID,
                 resultID: resultID,
                 transcript: transcript,
-                heard: heard,
                 stages: stages,
                 translationFailure: translationFailure
             )
@@ -217,7 +212,7 @@ final class KeyboardLocalDictation {
     }
 
     func markDelivered(resultID: String) {
-        if case .finished(_, let current, _, _, _, _) = phase, current == resultID {
+        if case .finished(_, let current, _, _, _) = phase, current == resultID {
             job = nil
             phase = .idle
         }
@@ -468,7 +463,6 @@ final class KeyboardLocalDictation {
         job = Job(id: jobID, document: currentDocument())
         lastProgressAt = requestedAt.timeIntervalSince1970
         watch = KeyboardCaptureWatch(startedAt: lastProgressAt)
-        activeCorrections = corrections()
         loudness = -62
         armedFailure = nil
         firstAudioAt = nil
@@ -504,7 +498,6 @@ final class KeyboardLocalDictation {
                     capture.start(
                         microphone: input?.name,
                         builtInFallback: microphone != .bluetooth,
-                        noiseReduction: KeyboardBridge().noiseReductionEnabled
                     )
                 }
             }
@@ -569,23 +562,6 @@ final class KeyboardLocalDictation {
         }
     }
 
-    /// Moderate gain for whispered speech. A hard ceiling prevents clipping; the same
-    /// processed samples feed both saved audio and streaming recognition.
-    private static func amplifyWhisperPCM(_ data: Data) -> Data {
-        guard data.count >= 2 else { return data }
-        var bytes = Array(data)
-        for offset in stride(from: 0, to: bytes.count - 1, by: 2) {
-            let bits = UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
-            let sample = Int16(bitPattern: bits)
-            let amplified = Int32((Float(sample) * 2.4).rounded())
-            let clipped = Int16(max(-30_000, min(30_000, amplified)))
-            let output = UInt16(bitPattern: clipped)
-            bytes[offset] = UInt8(truncatingIfNeeded: output)
-            bytes[offset + 1] = UInt8(truncatingIfNeeded: output >> 8)
-        }
-        return Data(bytes)
-    }
-
     private func handle(_ event: KeyboardWebCapture.Event, jobID: String, requestedAt: Date) {
         let log = KeyboardProbeLog.shared
         switch event {
@@ -624,28 +600,15 @@ final class KeyboardLocalDictation {
             // Whisper mode adds conservative, peak-limited gain before both the WAV
             // recorder and live recogniser receive the samples.
             let whisper = KeyboardWhisperSettings().isEnabled
-            let audio = whisper ? Self.amplifyWhisperPCM(data) : data
-            let displayedPeak = min(1.0, peak * (whisper ? 2.4 : 1.0))
+            let audio = whisper ? WhisperAudioProcessor.amplify(data) : data
+            let displayedPeak = min(1.0, peak * (whisper ? WhisperAudioProcessor.defaultGain : 1.0))
             pcmFile?.append(audio)
             live?.append(audio)
             lastProgressAt = now
             watch.heardAudio(at: now)
 
             let rawDB = displayedPeak > 0 ? 20 * log10(displayedPeak) : -62
-            if KeyboardBridge().noiseReductionEnabled {
-                // Meter-only voice gate: the recorder/recognizer still receive the
-                // complete processed audio stream, but low-level background ambience
-                // stays invisible in the waveform. Speech above the gate is expanded
-                // for a clearer, more responsive visual meter.
-                let voiceThresholdDB: Float = -43
-                if rawDB < voiceThresholdDB {
-                    loudness = -62
-                } else {
-                    loudness = min(0, max(-42, (rawDB - voiceThresholdDB) * 1.35 - 42))
-                }
-            } else {
-                loudness = max(-62, rawDB)
-            }
+            loudness = max(-62, rawDB)
         case .state(let state):
             guard isCapturing(jobID) else { return }
             let now = Date().timeIntervalSince1970
@@ -765,9 +728,9 @@ final class KeyboardLocalDictation {
                 KeyboardProbeLog.shared.write("keyboard hidden while transcribing: holding its text for the next keyboard")
                 Self.leaveRecording(of: job)
             }
-        case .finished(_, let resultID, let transcript, let heard, _, _):
+        case .finished(_, let resultID, let transcript, _, _):
             // Shown but not yet inserted: the next keyboard inserts it.
-            Self.hold(resultID: resultID, text: transcript, heard: heard, document: job?.document)
+            Self.hold(resultID: resultID, text: transcript, document: job?.document)
             job = nil
             phase = .idle
         case .idle, .failed:
@@ -813,12 +776,11 @@ final class KeyboardLocalDictation {
     }
 
     private static func hold(
-        resultID: String, text: String, heard: String?, document: UUID?, stoppedAfter: TimeInterval? = nil
+        resultID: String, text: String, document: UUID?, stoppedAfter: TimeInterval? = nil
     ) {
         KeyboardBridge().heldDictation = KeyboardHeldDictation(
             id: resultID,
             text: text,
-            heard: heard,
             document: document,
             finishedAt: Date().timeIntervalSince1970,
             stoppedAfter: stoppedAfter
@@ -855,13 +817,8 @@ final class KeyboardLocalDictation {
         }
         Self.transcribingJobs.insert(record.jobID)
         let vocabulary = CustomVocabularySettings().activeTerms
-        let learnedPhrases = SpeechLearningStore().recognitionHints(
-            language: LanguageSettings().effectiveDictationLanguage
-        )
-        let fixes = corrections()
-        let hints = DictationCorrections.recognitionHints(
-            vocabulary: learnedPhrases + vocabulary,
-            corrections: fixes,
+        let hints = DictationVocabularyHints.recognitionHints(
+            vocabulary: vocabulary,
             language: LanguageSettings().effectiveDictationLanguage
         )
         let style = KeyboardBridge().style
@@ -885,7 +842,6 @@ final class KeyboardLocalDictation {
                     style: style,
                     language: language.identifier,
                     vocabulary: vocabulary,
-                    corrections: fixes,
                     lowercase: lowercase,
                     formatLists: formatLists,
                     spokenPunctuation: spokenPunctuation,
@@ -895,24 +851,9 @@ final class KeyboardLocalDictation {
                 ).run(heard, translationSource: language.locale.language)
                 guard !steps.formatted.isEmpty else { return }
                 let resultID = UUID().uuidString
-                let spokenSentence = steps.translated == nil ? steps.formatted : steps.cleaned
-                if !spokenSentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let staged = SpeechLearningStore().stagePendingAudio(
-                        from: record.url,
-                        resultID: resultID,
-                        text: spokenSentence,
-                        heard: steps.heard,
-                        translatedText: steps.translated == nil ? nil : steps.formatted,
-                        translatedLanguage: steps.translatedLanguage,
-                        language: language.identifier,
-                        duration: record.seconds
-                    )
-                    KeyboardProbeLog.shared.write("recovered dictation Learning candidate staged=\(staged)")
-                }
                 Self.hold(
                     resultID: resultID,
                     text: steps.formatted,
-                    heard: steps.translated == nil ? steps.heard : nil,
                     document: record.document,
                     stoppedAfter: record.cutShort ? record.seconds : nil
                 )
@@ -954,14 +895,9 @@ final class KeyboardLocalDictation {
             job.stoppedAfter = seconds
             Self.leaveRecording(of: job)
         }
-        let fixes = activeCorrections
         let vocabulary = CustomVocabularySettings().activeTerms
-        let learnedPhrases = SpeechLearningStore().recognitionHints(
-            language: LanguageSettings().effectiveDictationLanguage
-        )
-        let hints = DictationCorrections.recognitionHints(
-            vocabulary: learnedPhrases + vocabulary,
-            corrections: fixes,
+        let hints = DictationVocabularyHints.recognitionHints(
+            vocabulary: vocabulary,
             language: LanguageSettings().effectiveDictationLanguage
         )
         Self.transcribingJobs.insert(jobID)
@@ -983,7 +919,6 @@ final class KeyboardLocalDictation {
                     style: style,
                     language: locale,
                     vocabulary: vocabulary,
-                    corrections: fixes,
                     lowercase: DictationLowercaseSettings().isEnabled,
                     formatLists: DictationListSettings().isEnabled,
                     spokenPunctuation: DictationPunctuationSettings().isEnabled,
@@ -999,29 +934,12 @@ final class KeyboardLocalDictation {
                     KeyboardProbeLog.shared.write("pasted as spoken: \(failure.source)->\(failure.target) \(failure.reason.rawValue) \(failure.detail ?? "")")
                 }
                 guard !Task.isCancelled else { return }
-                // A translation cannot be compared with the spoken words for typing corrections,
-                // but the spoken sentence, translation and original audio are still a useful study sample.
                 let resultID = UUID().uuidString
-                let learnable = translated == nil ? steps.heard : nil
-                let spokenSentence = translated == nil ? text : steps.cleaned
-                if !spokenSentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let staged = SpeechLearningStore().stagePendingAudio(
-                        from: url,
-                        resultID: resultID,
-                        text: spokenSentence,
-                        heard: steps.heard,
-                        translatedText: translated == nil ? nil : text,
-                        translatedLanguage: steps.translatedLanguage,
-                        language: locale,
-                        duration: seconds
-                    )
-                    KeyboardProbeLog.shared.write("local dictation Learning candidate staged=\(staged), duration=\(String(format: "%.1f", seconds))s")
-                }
                 guard let self, !(job?.interrupted ?? false) else {
                     // The keyboard hid before it finished, or is gone: the next one delivers it.
                     if !text.isEmpty {
                         Self.hold(
-                            resultID: resultID, text: text, heard: learnable,
+                            resultID: resultID, text: text,
                             document: job?.document, stoppedAfter: job?.stoppedAfter
                         )
                     }
@@ -1053,7 +971,6 @@ final class KeyboardLocalDictation {
                     jobID: jobID,
                     resultID: resultID,
                     transcript: text,
-                    heard: learnable,
                     stages: stages,
                     translationFailure: steps.translationFailure
                 )
@@ -1244,7 +1161,11 @@ private final class KeyboardPCMFile {
 @MainActor
 private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     enum Event {
-        case started(sampleRate: Double, device: String, steps: CaptureSteps)
+        case started(
+            sampleRate: Double,
+            device: String,
+            steps: CaptureSteps
+        )
         case samples(Data, peak: Float)
         /// The page's AudioContext or microphone track changed.
         case state(KeyboardCapturePageState)
@@ -1280,14 +1201,11 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
 
     private var microphone: String?
     private var builtInFallback = true
-    private var noiseReduction = false
-
     /// Records from the input labelled `microphone` (`KeyboardLocalDictation.microphone(for:)`),
     /// else, with `builtInFallback`, the iPhone's own microphone, else WebKit's default.
-    func start(microphone: String?, builtInFallback: Bool, noiseReduction: Bool) {
+    func start(microphone: String?, builtInFallback: Bool) {
         self.microphone = microphone
         self.builtInFallback = builtInFallback
-        self.noiseReduction = noiseReduction
         guard isLoaded else {
             startWhenLoaded = true
             return
@@ -1296,7 +1214,7 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
         let label = microphone
             .flatMap { try? JSONEncoder().encode($0) }
             .flatMap { String(data: $0, encoding: .utf8) } ?? "null"
-        webView.evaluateJavaScript("hexStart(\(label), \(builtInFallback), \(noiseReduction))")
+        webView.evaluateJavaScript("hexStart(\(label), \(builtInFallback))")
     }
 
     func attach(to host: UIView) {
@@ -1335,8 +1253,7 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
             startWhenLoaded = false
             start(
                 microphone: microphone,
-                builtInFallback: builtInFallback,
-                noiseReduction: noiseReduction
+                builtInFallback: builtInFallback
             )
         }
     }
@@ -1372,7 +1289,10 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
             ))
         case "pcm":
             guard let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
-            onEvent?(.samples(data, peak: Float((body["peak"] as? Double) ?? 0)))
+            onEvent?(.samples(
+                data,
+                peak: Float((body["peak"] as? Double) ?? 0)
+            ))
         case "state":
             onEvent?(.state(KeyboardCapturePageState(
                 cause: (body["cause"] as? String) ?? "unknown",
@@ -1463,7 +1383,7 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
         backoff = Math.min(8000, backoff * 2);
       }
     }
-    async function hexStart(label, builtIn, noiseReduction) {
+    async function hexStart(label, builtIn) {
       while (stopping) await stopping;
       if (running) return;
       running = true;
@@ -1474,10 +1394,8 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
       let s = null, c = null;
       try {
         const base = {
-          channelCount: 1,
-          echoCancellation: false,
-          noiseSuppression: !!noiseReduction,
-          autoGainControl: !!noiseReduction
+          channelCount: { ideal: 1 },
+          echoCancellation: false
         };
         const choosing = !!label || builtIn;
         let id = choosing ? await chosenMicrophone(label, builtIn) : null;
@@ -1513,13 +1431,15 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
           const pcm = new Int16Array(input.length);
           let peak = 0;
           for (let i = 0; i < input.length; i++) {
-            const s = Math.max(-1, Math.min(1, input[i]));
-            peak = Math.max(peak, Math.abs(s));
-            pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+            const sample = Math.max(-1, Math.min(1, input[i]));
+            peak = Math.max(peak, Math.abs(sample));
+            pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
           }
           const bytes = new Uint8Array(pcm.buffer);
           let binary = "";
-          for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+          }
           post({ type: "pcm", data: btoa(binary), peak });
           if (flushed) flushed();
         };
@@ -1534,9 +1454,7 @@ private final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDele
           listed,
           opened,
           mic,
-          audio: Date.now(),
-          noiseSuppression: !!applied.noiseSuppression,
-          autoGainControl: !!applied.autoGainControl
+          audio: Date.now()
         });
       } catch (error) {
         if (stale()) return release(s, c);
@@ -1665,7 +1583,7 @@ enum KeyboardSpeech {
             options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse)
         )
         let file = try AVAudioFile(forReading: url)
-        // Learn how I type's meant words, best effort, as the app does for custom vocabulary.
+        // Pass explicitly configured custom-vocabulary hints to on-device speech analysis.
         if !hints.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = hints

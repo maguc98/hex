@@ -8,8 +8,6 @@ final class KeyboardViewController: UIInputViewController {
     private let viewModel = KeyboardViewModel()
     private let localDictation = KeyboardLocalDictation()
     private var pollTimer: Timer?
-    private var lastSpeechLearningCleanupAt: TimeInterval = 0
-    private var lastSpeechLearningCheckAt: TimeInterval = 0
     private var coldStartJobID = UUID().uuidString
     private var lastURLRefreshBucket: Int = 0
     private var lastFullAccessReport: KeyboardFullAccessReport?
@@ -55,8 +53,6 @@ final class KeyboardViewController: UIInputViewController {
     /// A number pad's hand-off waits for the Duo's posture (`handOffNumericPadIfNeeded`).
     private var handOffWaitsForPosture = false
     private var didWarmLexicon = false
-    /// Learn how I type: what becomes of each dictation Hex inserts.
-    private let dictationEdits = DictationEditTracker()
     private lazy var documentTarget = DocumentProxyTextTarget { [weak self] in self?.textDocumentProxy }
     /// Type as I speak: the live words in the field while recording.
     private lazy var liveTyping = KeyboardLiveTyping(target: documentTarget)
@@ -64,8 +60,8 @@ final class KeyboardViewController: UIInputViewController {
     private var typingLog: TypingLogger?
     /// The field the current typing log session is for.
     private var typingLogTraits: TypingLogTraits?
-    /// Follows dictations for typing logs' outcomes, apart from Learn how I type's tracker.
-    private let logDictationEdits = DictationEditTracker()
+    /// Follows dictations only to annotate opt-in typing-log outcomes.
+
     private var pendingHostContext: DispatchWorkItem?
     /// Hides the translation note (`showTranslationNote`).
     private var translationNoteWork: DispatchWorkItem?
@@ -159,7 +155,7 @@ final class KeyboardViewController: UIInputViewController {
         didHandOffCurrentField = false
         handOffWaitsForPosture = false
         // The keyboard may come back for another field: settle on where the dictation was last seen.
-        dictationEdits.finish(nil)
+
         mountSurface()
         fullKeyboard?.prepareForField()
         isShown = true
@@ -255,9 +251,6 @@ final class KeyboardViewController: UIInputViewController {
         autoStartPending = false
         handOffWaitsForPosture = false
         isRetired = false
-        if dictationEdits.isTracking { dictationEdits.finish(editContext) }
-        TypingJournal.sharedIfEnabled()?.save()
-        AdaptiveTouch.current?.save()
         isShown = false
         Self.onScreen.disappeared(keyboardID)
         launchWork.forEach { $0.cancel() }
@@ -267,7 +260,7 @@ final class KeyboardViewController: UIInputViewController {
         // A dictation under way finishes without the keyboard, and the next one delivers it.
         liveTyping.keyboardWillHide()
         localDictation.keyboardWillHide()
-        endTypingLogSession(reason: "disappear", settleDictation: editContext)
+        endTypingLogSession(reason: "disappear")
         pollTimer?.invalidate()
         pollTimer = nil
     }
@@ -357,7 +350,6 @@ final class KeyboardViewController: UIInputViewController {
         updateKeyboardTraits()
         followTypingLogField()
         fullKeyboard?.textDidChange()
-        observeDictationEdits(fromKeys: false)
         noteHostTextChange()
         handOffNumericPadIfNeeded()
     }
@@ -390,11 +382,10 @@ final class KeyboardViewController: UIInputViewController {
 
     /// `settleDictation` is the text the last dictation's outcome is judged on (nil: where
     /// it was last seen, for a field the keyboard already left).
-    private func endTypingLogSession(reason: String, settleDictation context: DictationEditTracker.Context?) {
+    private func endTypingLogSession(reason: String) {
         pendingHostContext?.cancel()
         pendingHostContext = nil
         guard let log = typingLog else { return }
-        if logDictationEdits.isTracking { logDictationEdits.finish(context) }
         fullKeyboard?.typingLog = nil
         log.endSession(reason: reason)
         typingLogTraits = nil
@@ -414,7 +405,7 @@ final class KeyboardViewController: UIInputViewController {
         if enabled, typingLog == nil, isShown {
             beginTypingLogSession(trigger: "enabled")
         } else if !enabled, typingLog != nil {
-            endTypingLogSession(reason: "disabled", settleDictation: nil)
+            endTypingLogSession(reason: "disabled")
             typingLog = nil
             _ = TypingLogger.sharedIfEnabled()
         }
@@ -429,7 +420,7 @@ final class KeyboardViewController: UIInputViewController {
             if current.document == nil { typingLogTraits?.document = traits.document }
             return
         }
-        endTypingLogSession(reason: "field_changed", settleDictation: nil)
+        endTypingLogSession(reason: "field_changed")
         beginTypingLogSession(trigger: "field")
     }
 
@@ -490,7 +481,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("emoji", .bool(FullKeyboardSettings().emoji)),
                 TypingLogField("key_popups", .bool(FullKeyboardSettings().keyPopups)),
                 TypingLogField("haptics", .bool(FullKeyboardSettings().haptics)),
-                TypingLogField("learnHowIType", .bool(TypingJournalSettings().isEnabled)),
                 TypingLogField("cleanupTagger", .bool(CleanupTaggerSettings().isEnabled)),
                 TypingLogField("hexKeyPlacement", .string(HexKeyPlacement.current.rawValue)),
                 TypingLogField("keyboardLayout", .string(fullKeyboard?.engine.language.rawValue ?? "")),
@@ -500,38 +490,12 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
-    // MARK: - Learn how I type
-
-    /// Dictations are followed only while Learn how I type is on, in plain text fields
-    /// that allow autocorrect.
-    private var learnsFromDictation: Bool {
-        guard TypingJournalSettings().isEnabled,
-              case .keys(let kind, _) = KeyboardFieldRouting.route(for: textDocumentProxy.keyboardType)
-        else { return false }
-        return TypingJournal.allows(field: kind, target: documentTarget)
-    }
-
-    private var editContext: DictationEditTracker.Context {
-        DictationEditTracker.Context(
+    private var currentTypingContext: TypingLogContext {
+        TypingLogContext(
             before: textDocumentProxy.documentContextBeforeInput,
             after: textDocumentProxy.documentContextAfterInput,
             hasText: textDocumentProxy.hasText
         )
-    }
-
-    private func observeDictationEdits(fromKeys: Bool) {
-        guard dictationEdits.isTracking || logDictationEdits.isTracking else { return }
-        let context = editContext
-        if logDictationEdits.isTracking { logDictationEdits.observe(context, fromKeys: fromKeys) }
-        if dictationEdits.isTracking { dictationEdits.observe(context, fromKeys: fromKeys) }
-    }
-
-    /// A return key labelled Send ends the dictation's edit window: what is there is sent.
-    private func returnKeyWillInsert() {
-        guard textDocumentProxy.returnKeyType == .send else { return }
-        if logDictationEdits.isTracking { logDictationEdits.finish(editContext) }
-        guard dictationEdits.isTracking else { return }
-        dictationEdits.finish(editContext)
     }
 
     private func handOffNumericPadIfNeeded() {
@@ -622,9 +586,6 @@ final class KeyboardViewController: UIInputViewController {
     private func retireSupersededKeyboard() {
         autoStartPending = false
         handOffWaitsForPosture = false
-        if dictationEdits.isTracking { dictationEdits.finish(nil) }
-        TypingJournal.sharedIfEnabled()?.save()
-        AdaptiveTouch.current?.save()
         fullKeyboard?.engine.commitHangulComposition()
         isShown = false
         isRetired = true
@@ -632,7 +593,7 @@ final class KeyboardViewController: UIInputViewController {
         launchWork = []
         liveTyping.keyboardWillHide()
         localDictation.keyboardWillHide()
-        endTypingLogSession(reason: "superseded", settleDictation: nil)
+        endTypingLogSession(reason: "superseded")
         pollTimer?.invalidate()
         pollTimer = nil
         tearDownSurface()
@@ -662,17 +623,6 @@ final class KeyboardViewController: UIInputViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(updateBackdrop), name: Self.onScreenDidChange, object: nil)
 
         viewModel.inputViewController = self
-        dictationEdits.onResult = { result in
-            let language = LanguageLearning.dictationCode(LanguageSettings().effectiveDictationLanguage)
-            TypingJournal.sharedIfEnabled()?.recordDictation(result, language: language)
-        }
-        logDictationEdits.onResult = { [weak self] result in
-            self?.typingLog?.dictationOutcome(result)
-        }
-        localDictation.corrections = {
-            let language = LanguageLearning.dictationCode(LanguageSettings().effectiveDictationLanguage)
-            return TypingJournal.sharedIfEnabled()?.dictationCorrections(language: language) ?? []
-        }
         localDictation.currentDocument = { [weak self] in self?.currentDocument }
         localDictation.liveText = viewModel.liveText
         localDictation.onPhaseChange = { [weak self] in
@@ -686,50 +636,6 @@ final class KeyboardViewController: UIInputViewController {
             self?.fullKeyboard?.engine.textDidChange()
         }
         viewModel.onPasteDictation = { [weak self] in self?.pasteOfferedDictation() }
-        viewModel.onLearnSpeechSample = { [weak self] in
-            guard let self else { return }
-            guard let resultID = self.viewModel.speechLearningResultID else {
-                self.viewModel.markSpeechSampleSaveFailed()
-                KeyboardProbeLog.shared.write("speech learning tap ignored: missing result ID")
-                UIAccessibility.post(notification: .announcement, argument: "没有可保存的听写记录，请重新听写")
-                return
-            }
-            let store = SpeechLearningStore()
-            let storageDiagnostic = store.sharedStorageDiagnostic()
-            KeyboardProbeLog.shared.write("speech learning button tapped: id=\(resultID), storage=\(storageDiagnostic), text=\(self.viewModel.speechLearningText != nil)")
-            guard storageDiagnostic == "共享空间可读写" else {
-                self.viewModel.markSpeechSampleSaveFailed()
-                UIAccessibility.post(notification: .announcement, argument: storageDiagnostic)
-                return
-            }
-            let hasPending = store.hasPending(resultID: resultID)
-            var saved = store.isSavedSample(id: resultID)
-            if !saved && hasPending {
-                saved = store.confirmPending(resultID: resultID) && store.isSavedSample(id: resultID)
-            }
-            // Use the direct text-only commit as the reliable fallback, not another pending
-            // staging round. It independently writes and verifies the shared manifest.
-            if !saved, let text = self.viewModel.speechLearningText {
-                saved = store.saveTextSample(
-                    id: resultID,
-                    text: text,
-                    heard: self.viewModel.speechLearningHeard,
-                    translatedText: self.viewModel.speechLearningTranslation,
-                    translatedLanguage: self.viewModel.speechLearningTranslationLanguage,
-                    language: self.viewModel.speechLearningLanguage ?? "und",
-                    duration: self.viewModel.speechLearningDuration
-                )
-            }
-            KeyboardProbeLog.shared.write("speech learning commit: id=\(resultID), pending=\(hasPending), savedCall=\(saved), verified=\(store.isSavedSample(id: resultID))")
-            if saved && store.isSavedSample(id: resultID) {
-                self.viewModel.markSpeechSampleLearned()
-                UIAccessibility.post(notification: .announcement, argument: "已加入学习")
-            } else {
-                self.viewModel.markSpeechSampleSaveFailed()
-                UIAccessibility.post(notification: .announcement, argument: "保存失败：共享存储不可写或记录校验失败")
-                KeyboardProbeLog.shared.write("speech learning save failed: id=\(resultID), pending=\(hasPending), text=\(self.viewModel.speechLearningText != nil)")
-            }
-        }
         viewModel.onDictateTap = { [weak self] in self?.startWarmDictation() }
         viewModel.onDictationUnavailable = { [weak self] in
             guard let self else { return }
@@ -818,7 +724,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("src", .string("bar")),
             ])
             self?.textDocumentProxy.insertText(" ")
-            self?.observeDictationEdits(fromKeys: true)
             self?.typingLog?.context("space")
         }
         viewModel.onMoveCursor = { [weak self] offset in
@@ -834,7 +739,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("src", .string("bar")),
             ])
             self?.textDocumentProxy.insertText(text)
-            self?.observeDictationEdits(fromKeys: true)
         }
         viewModel.onEmojiTap = { [weak self] in self?.openBarEmojiPanel() }
         viewModel.onDelete = { [weak self] in
@@ -846,7 +750,6 @@ final class KeyboardViewController: UIInputViewController {
                 ])
             }
             self?.textDocumentProxy.deleteBackward()
-            self?.observeDictationEdits(fromKeys: true)
         }
         viewModel.onReturn = { [weak self] in
             if let self {
@@ -857,9 +760,7 @@ final class KeyboardViewController: UIInputViewController {
                     TypingLogField("src", .string("bar")),
                 ])
             }
-            self?.returnKeyWillInsert()
             self?.textDocumentProxy.insertText("\n")
-            self?.observeDictationEdits(fromKeys: true)
             self?.typingLog?.context("return")
         }
         viewModel.onOpenURL = { [weak self] url in
@@ -924,12 +825,6 @@ final class KeyboardViewController: UIInputViewController {
             keyboard.allowsHaptics = { [weak self] in
                 self?.allowsKeyHaptics ?? false
             }
-            keyboard.onTextEdit = { [weak self] in self?.observeDictationEdits(fromKeys: true) }
-            keyboard.onUndoDictation = { [weak self] in
-                self?.dictationEdits.didUndo()
-                self?.logDictationEdits.didUndo()
-            }
-            keyboard.onReturnKey = { [weak self] in self?.returnKeyWillInsert() }
             fullKeyboard = keyboard
             mounted = keyboard
             applyHeight(keyboard.preferredHeight)
@@ -1031,17 +926,6 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        if now - lastSpeechLearningCleanupAt >= 5 {
-            SpeechLearningStore().cleanupExpiredPending()
-            lastSpeechLearningCleanupAt = now
-        }
-
-        if dictationEdits.isTracking {
-            dictationEdits.tick { editContext }
-        }
-        if logDictationEdits.isTracking {
-            logDictationEdits.tick { editContext }
-        }
 
         localDictation.healIfStalled(now: now)
         let localSnapshot = localDictation.snapshot(now: now)
@@ -1070,30 +954,6 @@ final class KeyboardViewController: UIInputViewController {
         }
         refreshOfferedDictation(app: appSnapshot, now: now)
 
-        // Reconcile the last inserted result with the shared manifest. A candidate is
-        // visible only when either its pending record exists or recoverable text is retained.
-        if let insertedID = bridge.lastInsertedResultID {
-            let store = SpeechLearningStore()
-            if store.isSavedSample(id: insertedID) {
-                if viewModel.speechLearningResultID != insertedID {
-                    viewModel.offerSpeechLearning(resultID: insertedID)
-                }
-                viewModel.markSpeechSampleLearned()
-            } else {
-                let hasPending = store.hasPending(resultID: insertedID)
-                let hasRecoverableText = viewModel.speechLearningResultID == insertedID
-                    && viewModel.speechLearningText != nil
-                if hasPending || hasRecoverableText {
-                    let learningCheckIsDue = now - lastSpeechLearningCheckAt >= 0.5
-                    if viewModel.speechLearningResultID != insertedID || learningCheckIsDue {
-                        viewModel.offerSpeechLearning(resultID: insertedID)
-                        lastSpeechLearningCheckAt = now
-                    }
-                } else if viewModel.speechLearningResultID == insertedID {
-                    viewModel.offerSpeechLearning(resultID: nil)
-                }
-            }
-        }
 
         syncLanguageState()
 
@@ -1106,6 +966,7 @@ final class KeyboardViewController: UIInputViewController {
             clearPending: insertedResult,
             animated: animated
         )
+
 
         // Re-check the selected surface after applying the latest dictation phase. On
         // appearance, mountSurface() can run before this bridge sync and see a stale
@@ -1136,7 +997,6 @@ final class KeyboardViewController: UIInputViewController {
         insertDictation(
             transcript,
             resultID: resultID,
-            heard: snap.heard,
             stages: snap.stages,
             translationFailure: snap.translationFailure,
             source: source
@@ -1151,14 +1011,13 @@ final class KeyboardViewController: UIInputViewController {
         guard let held = bridge.heldDictation, bridge.lastInsertedResultID != held.id,
               held.delivery(in: currentDocument, at: now) == .insert else { return false }
         bridge.heldDictation = nil
-        insertDictation(held.text, resultID: held.id, heard: held.heard, stages: nil, source: "keyboard")
+        insertDictation(held.text, resultID: held.id, stages: nil, source: "keyboard")
         return true
     }
 
     private struct OfferedDictation {
         let id: String
         let text: String
-        let heard: String?
         let held: Bool
     }
 
@@ -1175,7 +1034,7 @@ final class KeyboardViewController: UIInputViewController {
                 bridge.heldDictation = nil
             } else {
                 switch held.delivery(in: currentDocument, at: now) {
-                case .offer: offer = OfferedDictation(id: held.id, text: held.text, heard: held.heard, held: true)
+                case .offer: offer = OfferedDictation(id: held.id, text: held.text, held: true)
                 case .expired: bridge.heldDictation = nil
                 case .insert: break
                 }
@@ -1183,7 +1042,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         if offer == nil, !app.hasDeliverableResult(at: now), app.hasOfferableResult(at: now),
            let id = app.resultID, let text = app.transcript, bridge.lastInsertedResultID != id {
-            offer = OfferedDictation(id: id, text: text, heard: app.heard, held: false)
+            offer = OfferedDictation(id: id, text: text, held: false)
         }
         if offer?.id != offeredDictation?.id {
             viewModel.showStoppedNote(offer?.held == true ? bridge.heldDictation?.stoppedAfter : nil)
@@ -1197,7 +1056,7 @@ final class KeyboardViewController: UIInputViewController {
     private func pasteOfferedDictation() {
         guard let offer = offeredDictation else { return }
         if offer.held { bridge.heldDictation = nil }
-        insertDictation(offer.text, resultID: offer.id, heard: offer.heard, stages: nil, source: offer.held ? "keyboard" : "app")
+        insertDictation(offer.text, resultID: offer.id, stages: nil, source: offer.held ? "keyboard" : "app")
         offeredDictation = nil
         viewModel.offeredDictation = nil
         viewModel.showStoppedNote(nil)
@@ -1206,7 +1065,6 @@ final class KeyboardViewController: UIInputViewController {
     private func insertDictation(
         _ transcript: String,
         resultID: String,
-        heard: String?,
         stages: DictationStages?,
         translationFailure: TranslationFailure? = nil,
         source: String
@@ -1216,25 +1074,13 @@ final class KeyboardViewController: UIInputViewController {
         fullKeyboard?.engine.commitHangulComposition()
         fullKeyboard?.applyPendingSelectionDictation()
         // Type as I speak's words come out first: the text goes in where and as it would without them.
-        let context = liveTyping.handOver() ?? editContext
+        let context = liveTyping.handOver() ?? currentTypingContext
         let insertion = TranscriptFormatter.insertionText(
             for: transcript,
             beforeContext: context.before,
             afterContext: context.after,
             isWord: dictationWordCheck()
         )
-        if learnsFromDictation {
-            dictationEdits.willInsert(heard: heard, inserted: insertion, context: context)
-        } else {
-            dictationEdits.finish(context)
-        }
-        if let log = typingLog, log.isRecording {
-            // A translation can't be compared with what was heard.
-            let logHeard = stages?.translated == nil ? (heard ?? stages?.raw) : nil
-            logDictationEdits.willInsert(heard: logHeard, inserted: insertion, context: context)
-        } else if logDictationEdits.isTracking {
-            logDictationEdits.finish(context)
-        }
         textDocumentProxy.insertText(insertion)
         fullKeyboard?.didInsertDictation(insertion, before: context.before ?? "", after: context.after ?? "")
         typingLog?.dictation(
@@ -1245,59 +1091,7 @@ final class KeyboardViewController: UIInputViewController {
             delivered: transcript,
             inserted: insertion
         )
-        observeDictationEdits(fromKeys: true)
         bridge.lastInsertedResultID = resultID
-        // Attach the Learning action to this exact inserted result. If the audio stage was
-        // unavailable, recover a text-only candidate from the result pipeline where possible.
-        let learningStore = SpeechLearningStore()
-        let alreadySaved = learningStore.isSavedSample(id: resultID)
-        var hasPendingSample = learningStore.hasPending(resultID: resultID)
-        let isTranslated = stages?.translated?.isEmpty == false
-        let learningText: String?
-        if isTranslated {
-            learningText = stages?.cleaned ?? stages?.raw ?? heard ?? transcript
-        } else if stages == nil && viewModel.isTranslating {
-            // When stage metadata is missing, preserve the spoken transcript if available.
-            // The translated result can still be attached as a pair, instead of disabling
-            // Learning entirely for this result.
-            learningText = heard ?? transcript
-        } else {
-            learningText = stages?.cleaned ?? transcript
-        }
-        let learningLanguage = stages?.locale ?? viewModel.effectiveLanguage ?? stages?.language ?? "und"
-        let learningTranslation = isTranslated || (stages == nil && viewModel.isTranslating)
-            ? transcript : nil
-        let learningTranslationLanguage = learningTranslation == nil ? nil : viewModel.translationLanguage
-        let learningDuration = TimeInterval(stages?.recordedMS ?? 0) / 1_000
-
-        if !alreadySaved, !hasPendingSample, let learningText,
-           !learningText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            hasPendingSample = learningStore.stagePendingText(
-                resultID: resultID,
-                text: learningText,
-                heard: stages?.raw ?? heard,
-                translatedText: learningTranslation,
-                translatedLanguage: learningTranslationLanguage,
-                language: learningLanguage,
-                duration: learningDuration
-            )
-        }
-
-        let canOfferLearning = !alreadySaved && (hasPendingSample || learningText != nil)
-        viewModel.offerSpeechLearning(
-            resultID: canOfferLearning ? resultID : nil,
-            text: learningText,
-            heard: stages?.raw ?? heard,
-            language: learningLanguage,
-            translatedText: learningTranslation,
-            translatedLanguage: learningTranslationLanguage,
-            duration: learningDuration
-        )
-        // Do not present the retry state before the user has attempted to save.
-        // A missing audio staging file is not itself a failed Learning action.
-        KeyboardProbeLog.shared.write(
-            "speech learning candidate attached: source=\(source), pending=\(hasPendingSample), text=\(learningText != nil), saved=\(alreadySaved)"
-        )
         showTranslationNote(translationFailure)
     }
 
@@ -1346,7 +1140,6 @@ final class KeyboardViewController: UIInputViewController {
                 TypingLogField("src", .string("emoji_\(source)")),
             ])
             self.textDocumentProxy.insertText(text)
-            self.observeDictationEdits(fromKeys: true)
             if let panel, entry < panel.library.entries.count {
                 panel.usage.record(panel.library.entries[entry].emoji)
             }
@@ -1408,6 +1201,9 @@ final class KeyboardViewController: UIInputViewController {
         let multilingualOpensHex = multilingual.keyboardOpensHex(language: multilingual.language())
             && !KeyboardParakeet.shared.dictatesMultilingualHere
         let needsHex = !localDictation.isActive && (LanguageSettings().keyboardNeedsHex() || multilingualOpensHex)
+        // WebKit getUserMedia is mono on iOS. When reference-channel reduction is selected,
+        // route through Hex's native AVAudioSession/AVAudioRecorder instead of preparing a
+        // keyboard WebView that cannot provide the required second channel.
         let available = localDictation.isActive || (!needsHex && localDictation.hasMemoryToStart)
         guard available != localDictationAvailable else { return }
         // Noted at most every 5 s, as the footprint can hover at the line.
@@ -1443,7 +1239,9 @@ final class KeyboardViewController: UIInputViewController {
     /// only waits for the microphone. It is prepared when the keyboard is the selected
     /// dictation path; `prepare` checks memory but does not open the microphone while idle.
     private func prepareLocalDictationIfNeeded() {
-        guard hasFullAccess, viewModel.onLocalDictateTap != nil, !viewModel.dictatesThroughHex else { return }
+        guard hasFullAccess,
+              viewModel.onLocalDictateTap != nil,
+              !viewModel.dictatesThroughHex else { return }
         localDictation.prepare(in: view)
     }
 
@@ -1601,7 +1399,9 @@ final class KeyboardViewController: UIInputViewController {
     /// the Hex key's own choice of in-keyboard dictation; a warm Hex session records instead.
     private func hexKeyPressed(at time: TimeInterval) {
         hexKeyPressedAt = time
-        guard viewModel.hasFullAccess, !viewModel.dictatesThroughHex, viewModel.onLocalDictateTap != nil,
+        guard viewModel.hasFullAccess,
+              !viewModel.dictatesThroughHex,
+              viewModel.onLocalDictateTap != nil,
               viewModel.stagePhase == .idle || viewModel.stagePhase == .failed else { return }
         localDictation.arm(in: view, microphone: bridge.microphone, pressedAt: time)
     }
@@ -1616,8 +1416,6 @@ final class KeyboardViewController: UIInputViewController {
     private func startWarmDictation() {
         let now = Date().timeIntervalSince1970
         guard viewModel.hasFullAccess, viewModel.currentSnapshot.isAvailable(at: now) else { return }
-        // A warm session that came up since touch-down records instead.
-        localDictation.discard(reason: "warm session")
         let jobID = UUID().uuidString
         warmStartTimeline = WarmStartTimeline(jobID: jobID, pressedAt: takeHexKeyPress() ?? now, sentAt: now)
         viewModel.setPendingCommand(
