@@ -538,6 +538,9 @@ struct KeyboardBridge {
                 try? manager.removeItem(at: support.appendingPathComponent("AdaptiveTouch", isDirectory: true))
                 try? manager.removeItem(at: support.appendingPathComponent("HEXSpeechLearning", isDirectory: true))
             }
+            if let documents = manager.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? manager.removeItem(at: documents.appendingPathComponent("HEXSpeechLearning-local", isDirectory: true))
+            }
             defaults.set(1, forKey: Self.removedFeaturesCleanupVersion)
         }
 
